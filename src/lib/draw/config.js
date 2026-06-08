@@ -41,11 +41,13 @@ export const CONFIG = {
     minConfidence: 0.48
   },
   compiler: {
-    // 0..1 minimum primary sigil confidence before a spell is valid. Lowered
-    // from the simulator's 0.62 down to the recognition floor so a roughly (not
-    // perfectly) drawn sigil casts in a real game. With the simplified shapes a
-    // ~90%-faithful freehand sigil scores ~0.9+, well clear of this.
-    minimumPrimarySigilConfidence: 0.45,
+    // 0..1 minimum primary sigil confidence before a spell is valid. With the
+    // simplified primitive sigils, an intentionally-drawn glyph scores ~0.9 while
+    // a stray line scores ~0.6, so this floor sits between them: it filters
+    // obvious noise (a line no longer casts) without rejecting real drawing. Only
+    // this sigil-cast gate is raised; `minConfidence` stays low so signs and the
+    // messy-tolerance behaviour are unaffected.
+    minimumPrimarySigilConfidence: 0.65,
 
     // Count; unknown symbols above this increase instability.
     maxUnknownsBeforeInstability: 4

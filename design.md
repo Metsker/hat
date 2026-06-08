@@ -75,10 +75,10 @@ The vocabulary, recognizer, and sigil/sign relationships are **ported wholesale*
 | Fire | triangle | fire | +0.12 | +0.04 | +0.08 | +0.02 | -0.03 |
 | Water | teardrop | water | +0.02 | -0.04 | +0.12 | +0.04 | +0.08 |
 | Wind (Directs Air) | crescent | wind | +0.08 | +0.08 | +0.02 | +0.14 | -0.02 |
-| Earth | square | earth | +0.10 | +0.10 | -0.06 | -0.02 | +0.12 |
-| Light | 5-point star | light | +0.02 | +0.16 | +0.04 | +0.16 | +0.02 |
+| Earth | diamond | earth | +0.10 | +0.10 | -0.06 | -0.02 | +0.12 |
+| Light | pentagram | light | +0.02 | +0.16 | +0.04 | +0.16 | +0.02 |
 
-**Shapes & recognition (redesigned for freehand play).** Each sigil is a single-stroke **closed primitive**, **rotation-invariant** (read at any orientation), authored in `src/lib/draw/dictionary/sigils.json`. They are mutually distinct - no cross-confusion in testing - and, being closed, **filter obvious noise**: a stray line or arc scores ~0 and is rejected, while a cleanly-drawn sigil scores ~0.9. The recognition floors in `config.js` (`minConfidence` 0.48, `minimumPrimarySigilConfidence` 0.45) sit well below that, so intent translates and noise does not. Drawn roughly upright works best; large tilts on the angular shapes (triangle / square / crescent) can fail, and Earth is the most fragile under very sloppy input. The spellbook (debug-revealed) renders these shapes live as the in-game reference.
+**Shapes & recognition (redesigned for freehand play).** Each sigil is a single-stroke primitive, **rotation-invariant** (read at any orientation), authored in `src/lib/draw/dictionary/sigils.json`. They are mutually distinct - no cross-confusion in testing - and an intentionally-drawn sigil scores ~0.9 while a stray line scores ~0.6. Two floors in `config.js` separate intent from noise: `minConfidence` 0.48 (recognition floor, also gates signs) and `minimumPrimarySigilConfidence` **0.65** (the sigil-cast floor). A stray line never reaches the cast floor, so it does not fire; a cleanly-drawn sigil clears it easily. Drawn roughly upright works best - large tilts on the angular shapes (triangle / diamond / crescent) can fail. The pentagram (Light) is open crossing-lines, so it is the most noise-tolerant shape and a dense scribble can occasionally match it; everything else is closed and rejects stray marks outright. The spellbook (debug-revealed) renders these shapes live as the in-game reference.
 
 **Signs (3)** - modifier marks in the middle/outer layers; each contributes a *manifestation* and a *directionMode* (how its angular placement is read), plus semantic deltas:
 
