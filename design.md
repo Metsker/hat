@@ -66,17 +66,19 @@ See [ADR-0002](./docs/adr/0002-ink-conserved-buffer.md).
 
 ## 9. Vocabulary (ported from wha-spell-simulator)
 
-The vocabulary, recognizer, and sigil/sign relationships are **ported wholesale** from [wha-spell-simulator](https://github.com/ytnrvdf/wha-spell-simulator) and live in `src/lib/draw/dictionary` (see [ADR-0004](./docs/adr/0004-stack-pixijs-svelte.md) and [the architecture doc](./docs/architecture.md)). This is the authoritative set; it supersedes the earlier lean Fire/Water/Wind + Direction/Lift/Freeze sketch and the now-stale `docs/glyph_vocab.png`.
+The vocabulary, recognizer, and sigil/sign relationships are **ported wholesale** from [wha-spell-simulator](https://github.com/ytnrvdf/wha-spell-simulator) and live in `src/lib/draw/dictionary` (see [ADR-0004](./docs/adr/0004-stack-pixijs-svelte.md) and [the architecture doc](./docs/architecture.md)). This is the authoritative set; it supersedes the earlier lean Fire/Water/Wind + Direction/Lift/Freeze sketch and the now-stale `docs/glyph_vocab.png`. The element semantics, signs, and relationships are ported as-is; the sigil *shapes* were redesigned into simple, distinct primitives (see below) so they read reliably from freehand drawing.
 
 **Sigils (5)** - the central mark; sets the element and base effect, carrying semantic deltas `{force, focus, spread, range, lifetimeBias}`:
 
-| Sigil | Element | force | focus | spread | range | lifetimeBias |
-| --- | --- | --- | --- | --- | --- | --- |
-| Fire | fire | +0.12 | +0.04 | +0.08 | +0.02 | -0.03 |
-| Water | water | +0.02 | -0.04 | +0.12 | +0.04 | +0.08 |
-| Wind (Directs Air) | wind | +0.08 | +0.08 | +0.02 | +0.14 | -0.02 |
-| Earth | earth | +0.10 | +0.10 | -0.06 | -0.02 | +0.12 |
-| Light | light | +0.02 | +0.16 | +0.04 | +0.16 | +0.02 |
+| Sigil | Shape | Element | force | focus | spread | range | lifetimeBias |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fire | triangle | fire | +0.12 | +0.04 | +0.08 | +0.02 | -0.03 |
+| Water | teardrop | water | +0.02 | -0.04 | +0.12 | +0.04 | +0.08 |
+| Wind (Directs Air) | crescent | wind | +0.08 | +0.08 | +0.02 | +0.14 | -0.02 |
+| Earth | square | earth | +0.10 | +0.10 | -0.06 | -0.02 | +0.12 |
+| Light | 5-point star | light | +0.02 | +0.16 | +0.04 | +0.16 | +0.02 |
+
+**Shapes & recognition (redesigned for freehand play).** Each sigil is a single-stroke **closed primitive**, **rotation-invariant** (read at any orientation), authored in `src/lib/draw/dictionary/sigils.json`. They are mutually distinct - no cross-confusion in testing - and, being closed, **filter obvious noise**: a stray line or arc scores ~0 and is rejected, while a cleanly-drawn sigil scores ~0.9. The recognition floors in `config.js` (`minConfidence` 0.48, `minimumPrimarySigilConfidence` 0.45) sit well below that, so intent translates and noise does not. Drawn roughly upright works best; large tilts on the angular shapes (triangle / square / crescent) can fail, and Earth is the most fragile under very sloppy input. The spellbook (debug-revealed) renders these shapes live as the in-game reference.
 
 **Signs (3)** - modifier marks in the middle/outer layers; each contributes a *manifestation* and a *directionMode* (how its angular placement is read), plus semantic deltas:
 
