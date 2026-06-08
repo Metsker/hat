@@ -34,12 +34,18 @@ export const CONFIG = {
     boundaryTolerance: 0.055
   },
   recognition: {
-    // 0..1 final recognizer score floor.
+    // 0..1 final recognizer score floor (kept at the simulator's value). Going
+    // lower starts misrecognizing stray marks - e.g. a lone line as the Column
+    // sign - so sigil leniency is handled by the compiler floor below and by the
+    // simplified sigil shapes, not by dropping this.
     minConfidence: 0.48
   },
   compiler: {
-    // 0..1 confidence; minimum primary sigil confidence before a spell is valid.
-    minimumPrimarySigilConfidence: 0.62,
+    // 0..1 minimum primary sigil confidence before a spell is valid. Lowered
+    // from the simulator's 0.62 down to the recognition floor so a roughly (not
+    // perfectly) drawn sigil casts in a real game. With the simplified shapes a
+    // ~90%-faithful freehand sigil scores ~0.9+, well clear of this.
+    minimumPrimarySigilConfidence: 0.45,
 
     // Count; unknown symbols above this increase instability.
     maxUnknownsBeforeInstability: 4
