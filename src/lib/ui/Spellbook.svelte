@@ -10,12 +10,36 @@
 
   let open = $state(false);
 
+  // Uniformly scale + centre a glyph's strokes to fill the preview box with a
+  // little padding. Templates use their own sub-region of the 0..1 space (more
+  // so now that the detail strokes are stripped), so fitting keeps every card
+  // consistently framed instead of off-centre or clipped.
+  const PAD = 0.12;
+  function fitToBox(strokes) {
+    const pts = strokes.flat();
+    if (!pts.length) return strokes;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const w = maxX - minX || 1;
+    const h = maxY - minY || 1;
+    const span = 1 - 2 * PAD;
+    const s = span / Math.max(w, h);
+    const ox = PAD + (span - w * s) / 2;
+    const oy = PAD + (span - h * s) / 2;
+    return strokes.map((st) => st.map((p) => ({ x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s })));
+  }
+
   const sigils = $derived(
     (dictionary?.sigils ?? []).map((s) => ({
       id: s.id,
       name: s.displayName,
       sub: s.element,
-      strokes: s.strokeTemplate?.strokes ?? [],
+      strokes: fitToBox(s.strokeTemplate?.strokes ?? []),
     })),
   );
   const signs = $derived(
@@ -23,7 +47,7 @@
       id: s.id,
       name: s.displayName,
       sub: s.semantic?.manifestation ?? 'modifier',
-      strokes: s.strokeTemplate?.strokes ?? [],
+      strokes: fitToBox(s.strokeTemplate?.strokes ?? []),
     })),
   );
   const total = $derived(sigils.length + signs.length);
