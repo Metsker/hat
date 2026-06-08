@@ -1,0 +1,21 @@
+{
+  "name": "eyebrush",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Eyebrush - a knowledge-gated metroidvania built with PixiJS v8 + Svelte. Drawing core ported from wha-spell-simulator.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.3",
+    "svelte": "^5.19.0",
+    "vite": "^6.0.7"
+  },
+  "dependencies": {
+    "pixi.js": "^8.6.0"
+  }
+}

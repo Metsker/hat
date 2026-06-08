@@ -1,0 +1,205 @@
+<script>
+  // The player's collection of learned glyphs. Opened to look a glyph up (its
+  // real drawn shape, straight from the ported dictionary stroke templates);
+  // undiscovered glyphs show locked. Closed during casting - the player draws
+  // from memory (CONTEXT.md). Discovery is gated by progression; the debug flag
+  // (src/lib/debug.js) reveals everything.
+  import { progression } from '../game/progression.svelte.js';
+
+  let { dictionary = null } = $props();
+
+  let open = $state(false);
+
+  const sigils = $derived(
+    (dictionary?.sigils ?? []).map((s) => ({
+      id: s.id,
+      name: s.displayName,
+      sub: s.element,
+      strokes: s.strokeTemplate?.strokes ?? [],
+    })),
+  );
+  const signs = $derived(
+    (dictionary?.signs ?? []).map((s) => ({
+      id: s.id,
+      name: s.displayName,
+      sub: s.semantic?.manifestation ?? 'modifier',
+      strokes: s.strokeTemplate?.strokes ?? [],
+    })),
+  );
+  const total = $derived(sigils.length + signs.length);
+  const knownCount = $derived(
+    [...sigils, ...signs].filter((g) => progression.isDiscovered(g.id)).length,
+  );
+
+  // One stroke (array of {x,y} in the 0..1 template box) -> an SVG path.
+  function pathData(stroke) {
+    if (!stroke.length) return '';
+    return stroke.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(4)} ${p.y.toFixed(4)}`).join(' ');
+  }
+</script>
+
+{#snippet grid(title, glyphs)}
+  <section>
+    <h3>{title} <span class="dim">({glyphs.length})</span></h3>
+    <div class="cards">
+      {#each glyphs as g (g.id)}
+        {@const discovered = progression.isDiscovered(g.id)}
+        <div class="card" class:locked={!discovered}>
+          <svg class="glyph" viewBox="0 0 1 1" aria-hidden="true">
+            {#if discovered}
+              {#each g.strokes as stroke}
+                <path d={pathData(stroke)} />
+              {/each}
+            {:else}
+              <text class="lock" x="0.5" y="0.5" dominant-baseline="central" text-anchor="middle">?</text>
+            {/if}
+          </svg>
+          <div class="name">{discovered ? g.name : '???'}</div>
+          <div class="sub">{discovered ? g.sub : 'undiscovered'}</div>
+        </div>
+      {/each}
+    </div>
+  </section>
+{/snippet}
+
+<button class="tab" onclick={() => (open = !open)} aria-expanded={open}>
+  {open ? 'Close' : 'Spellbook'}
+</button>
+
+{#if open}
+  <aside class="book">
+    <header>
+      <h2>Spellbook</h2>
+      <span class="count">{knownCount} / {total} learned</span>
+    </header>
+
+    <label class="debug" title="Developer flag: reveal every glyph">
+      <input
+        type="checkbox"
+        checked={progression.revealAll}
+        onchange={(e) => (progression.revealAll = e.currentTarget.checked)}
+      />
+      Reveal all (debug)
+    </label>
+
+    {#if !dictionary}
+      <p class="hint">Loading dictionary...</p>
+    {:else}
+      {@render grid('Sigils', sigils)}
+      {@render grid('Signs', signs)}
+    {/if}
+  </aside>
+{/if}
+
+<style>
+  .tab {
+    position: absolute;
+    right: 16px;
+    bottom: 16px;
+    padding: 8px 14px;
+    border: 1px solid #4a4368;
+    border-radius: 6px;
+    background: #221d36;
+    color: #cfc6e6;
+    font: 600 12px system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .book {
+    position: absolute;
+    right: 16px;
+    bottom: 56px;
+    width: 300px;
+    max-height: 78vh;
+    overflow: auto;
+    padding: 14px 16px;
+    border: 1px solid #4a4368;
+    border-radius: 10px;
+    background: #1b1830f2;
+    color: #cfc6e6;
+    font: 13px system-ui, sans-serif;
+  }
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .book h2 {
+    margin: 0;
+    font-size: 15px;
+  }
+  .count {
+    font-size: 11px;
+    color: #9a8fc0;
+  }
+  .debug {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 12px;
+    font-size: 11px;
+    color: #ffb74d;
+    user-select: none;
+  }
+  section {
+    margin-bottom: 12px;
+  }
+  h3 {
+    margin: 0 0 8px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9a8fc0;
+  }
+  .dim {
+    opacity: 0.6;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 4px 6px;
+    border: 1px solid #322c4c;
+    border-radius: 8px;
+    background: #151227;
+    text-align: center;
+  }
+  .card.locked {
+    opacity: 0.5;
+  }
+  .glyph {
+    width: 100%;
+    aspect-ratio: 1;
+    margin-bottom: 4px;
+  }
+  .glyph path {
+    fill: none;
+    stroke: #ffb74d;
+    stroke-width: 0.04;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .glyph .lock {
+    fill: #6a6190;
+    font-size: 0.5px;
+    font-weight: 700;
+  }
+  .name {
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  .sub {
+    font-size: 10px;
+    color: #9a8fc0;
+  }
+  .hint {
+    opacity: 0.6;
+    font-size: 11px;
+  }
+</style>

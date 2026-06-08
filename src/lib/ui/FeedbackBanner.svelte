@@ -1,0 +1,140 @@
+<script>
+  // Player-facing recognition feedback. Translates the live GlyphAST + SpellIR
+  // (emitted by Brush after each stroke) into plain language: is there a ring?
+  // is the sigil recognized? is it ready to cast? and if not, why - including a
+  // "looks like X (55%)" best-guess hint so the player knows how close they are.
+  let { spell = null } = $props();
+
+  let flash = $state(null); // { element } shown briefly on a successful cast
+  let flashTimer = null;
+
+  $effect(() => {
+    // Re-runs on every spell change; only (re)arm the flash on a fresh cast.
+    // Deliberately no cleanup return: a later non-cast update must NOT cancel
+    // the pending "flash off", or the banner would stay stuck on the cast.
+    if (spell?.cast) {
+      flash = { element: spell.ir?.element ?? 'spell' };
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => (flash = null), 1300);
+    }
+  });
+
+  $effect(() => () => clearTimeout(flashTimer)); // clear the timer on unmount
+
+  function pretty(s) {
+    if (!s) return '';
+    return String(s)
+      .split('-')
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  }
+  const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
+
+  function bestGuess(ast) {
+    const guesses = (ast?.unknowns ?? []).map((u) => u.bestGuess).filter(Boolean);
+    if (!guesses.length) return null;
+    return guesses.reduce((a, b) => (b.confidence > a.confidence ? b : a));
+  }
+
+  function derive(spell) {
+    if (!spell || !spell.ast) {
+      return { tone: 'idle', title: 'Draw a spell', detail: 'Draw a sigil, then a ring around it.' };
+    }
+    const { ast, ir } = spell;
+    const ring = ast.ring;
+
+    if (!ring || !ring.found) {
+      return { tone: 'idle', title: 'No ring yet', detail: 'Draw a circular spell ring (with a sigil inside it).' };
+    }
+    if (ir.valid && ir.prepared) {
+      return {
+        tone: 'good',
+        title: `${pretty(ir.element)} prepared`,
+        detail: `Close the ring to cast - ${pct(ir.elementConfidence)} confident.`,
+      };
+    }
+    // Ring found but the spell is not valid - explain why.
+    const ringPart = ring.complete ? 'Ring sealed' : 'Ring open';
+    if (ir.status === 'Multiple rings detected') {
+      return { tone: 'warn', title: 'Too many rings', detail: 'Use a single spell ring.' };
+    }
+    if (ir.status === 'Multiple sigils detected') {
+      return { tone: 'warn', title: 'Too many sigils', detail: 'Keep one sigil in the centre.' };
+    }
+    if (ir.status === 'Ambiguous sigil') {
+      return { tone: 'warn', title: 'Ambiguous sigil', detail: 'Two glyphs look alike - draw it more distinctly.' };
+    }
+    if (ast.primarySigil) {
+      return {
+        tone: 'warn',
+        title: `${pretty(ast.primarySigil.element ?? ast.primarySigil.id)}?`,
+        detail: `${ringPart}, but the sigil is unclear (${pct(ast.primarySigil.confidence)}). Draw it cleaner.`,
+      };
+    }
+    const guess = bestGuess(ast);
+    if (guess) {
+      return {
+        tone: 'warn',
+        title: `Looks like ${pretty(guess.id)}?`,
+        detail: `${ringPart}. Too rough to cast (${pct(guess.confidence)}). Draw it cleaner.`,
+      };
+    }
+    return { tone: 'warn', title: 'No sigil recognized', detail: `${ringPart}. Draw a known sigil inside the ring.` };
+  }
+
+  const fb = $derived(flash ? { tone: 'cast', title: `Cast: ${pretty(flash.element)}!`, detail: 'The spell fires.' } : derive(spell));
+</script>
+
+<div class="banner {fb.tone}" role="status" aria-live="polite">
+  <div class="title">{fb.title}</div>
+  <div class="detail">{fb.detail}</div>
+</div>
+
+<style>
+  .banner {
+    position: absolute;
+    top: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 240px;
+    max-width: 70vw;
+    padding: 10px 18px;
+    border-radius: 10px;
+    border: 1px solid;
+    text-align: center;
+    pointer-events: none;
+    user-select: none;
+    font-family: system-ui, sans-serif;
+    background: #1b1830ee;
+    transition: border-color 120ms, background 120ms;
+  }
+  .title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .detail {
+    margin-top: 2px;
+    font-size: 12px;
+    opacity: 0.85;
+  }
+  .idle {
+    border-color: #4a4368;
+    color: #b8b0d0;
+  }
+  .good {
+    border-color: #6f8fff;
+    color: #cdd7ff;
+    box-shadow: 0 0 16px #4a5bdf55;
+  }
+  .warn {
+    border-color: #d9a441;
+    color: #f2d9a6;
+  }
+  .cast {
+    border-color: #5fd38a;
+    color: #d6ffe6;
+    background: #1c3326f2;
+    box-shadow: 0 0 22px #4fcf8a66;
+  }
+</style>
