@@ -116,7 +116,14 @@ export function compileSpell({ glyphAST, config }) {
     return invalidSpell("Multiple rings detected", glyphAST, [GLYPH_WARNINGS.unsupportedMultipleRings]);
   }
 
-  if (glyphAST.unsupportedMultipleSigils?.length) {
+  // Only a *second confident* sigil counts as "multiple sigils". A weak stray
+  // mark (a false-start line, a smudge) that happens to match some sigil below
+  // the cast floor is noise, not a deliberate second sigil, and must not block a
+  // clearly-drawn primary - so we ignore secondaries under minimumPrimarySigilConfidence.
+  const competingSigils = (glyphAST.unsupportedMultipleSigils ?? []).filter(
+    (sigil) => (sigil.confidence ?? 0) >= config.compiler.minimumPrimarySigilConfidence
+  );
+  if (competingSigils.length) {
     return invalidSpell("Multiple sigils detected", glyphAST, [GLYPH_WARNINGS.unsupportedMultipleSigils]);
   }
 
