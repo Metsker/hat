@@ -1,37 +1,51 @@
-import { Container, Graphics } from 'pixi.js';
+import { Container } from 'pixi.js';
+import { Player, PLAYER_RADIUS } from './Player.js';
 
 /**
- * The PixiJS-rendered game world: the witch (player) and a follow-camera.
+ * The PixiJS-rendered game world: layered scene + the witch (player) + a
+ * follow-camera.
  *
  * The witch is kept centred on screen; the camera scrolls the world under her.
  * She moves with WASD / arrow keys. Everything that lives in the world is a child
  * of `camera`, so it scrolls together - the casting lattice (Brush) anchors to
  * this same camera offset so its nodes live in world space too.
+ *
+ * Layers (back to front): ground (tilemap), entities (y-sorted sprites: player,
+ * enemies), overlay (gameplay zone/effect visuals that sit above actors).
  */
 
 const MOVE_SPEED = 280; // world pixels per second
 
 export class World {
-  /** @param {import('pixi.js').Application} app */
-  constructor(app) {
+  /**
+   * @param {import('pixi.js').Application} app
+   * @param {{ assets: any }} opts
+   */
+  constructor(app, { assets }) {
     this.app = app;
+    this.assets = assets;
 
     // The player's position in world space (the camera follows this).
     this.worldX = 0;
     this.worldY = 0;
     this.facing = 0;
+    this.moving = false;
 
     // Holds everything that lives in the world and scrolls under the camera.
     this.camera = new Container();
     app.stage.addChildAt(this.camera, 0); // under the ink layer
 
-    // The witch (player) - a placeholder until the Dungeon_Character sprite is
-    // wired. A body plus a nose so her facing is readable as she runs.
-    this.witch = new Container();
-    const body = new Graphics().circle(0, 0, 14).fill(0x9b6bff).stroke({ width: 2, color: 0xffffff });
-    const nose = new Graphics().poly([18, 0, 7, -7, 7, 7]).fill(0xffffff);
-    this.witch.addChild(body, nose);
-    this.camera.addChild(this.witch);
+    this.ground = new Container(); // tilemap floor + walls
+    this.entities = new Container(); // actors, y-sorted so south overlaps north
+    this.entities.sortableChildren = true;
+    this.overlay = new Container(); // zone/effect gameplay visuals above actors
+    this.camera.addChild(this.ground, this.entities, this.overlay);
+
+    /** @type {{ isSolidCircle?: (x:number,y:number,r:number)=>boolean }|null} set by Tilemap */
+    this.tilemap = null;
+
+    this.player = new Player(assets);
+    this.entities.addChild(this.player.sprite);
 
     // Keyboard state. Listening on window keeps it working without the canvas
     // needing focus.
@@ -61,25 +75,51 @@ export class World {
     e.preventDefault(); // arrow keys would otherwise scroll the page
   }
 
+  /**
+   * Collision-aware circle move shared by every actor: tries the full step, then
+   * each axis separately (so walls let you slide along them). Returns the final
+   * position. With no tilemap the move is free.
+   */
+  moveCircle(x, y, dx, dy, radius) {
+    const solid = this.tilemap?.isSolidCircle;
+    if (!solid) return { x: x + dx, y: y + dy };
+    if (!solid.call(this.tilemap, x + dx, y + dy, radius)) return { x: x + dx, y: y + dy };
+    if (!solid.call(this.tilemap, x + dx, y, radius)) return { x: x + dx, y };
+    if (!solid.call(this.tilemap, x, y + dy, radius)) return { x, y: y + dy };
+    return { x, y };
+  }
+
   /** @param {import('pixi.js').Ticker} ticker */
   tick(ticker) {
     const dt = ticker.deltaMS / 1000;
     const dx = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
     const dy = (this.keys.down ? 1 : 0) - (this.keys.up ? 1 : 0);
-    if (!dx && !dy) return;
+    this.moving = Boolean(dx || dy) && !this.player.dead;
 
-    const len = Math.hypot(dx, dy); // normalise so diagonals aren't faster
-    this.worldX += (dx / len) * MOVE_SPEED * dt;
-    this.worldY += (dy / len) * MOVE_SPEED * dt;
-    this.facing = Math.atan2(dy, dx);
-    this.witch.rotation = this.facing;
-    this.updateCamera();
+    if (this.moving) {
+      const len = Math.hypot(dx, dy); // normalise so diagonals aren't faster
+      const step = this.moveCircle(
+        this.worldX,
+        this.worldY,
+        (dx / len) * MOVE_SPEED * dt,
+        (dy / len) * MOVE_SPEED * dt,
+        PLAYER_RADIUS
+      );
+      this.worldX = step.x;
+      this.worldY = step.y;
+      this.facing = Math.atan2(dy, dx);
+      if (dx) this.player.facingX = Math.sign(dx);
+      this.updateCamera();
+    }
+
+    this.player.update(ticker.deltaMS, this.moving);
+    this.player.sprite.zIndex = this.worldY;
   }
 
   /** Keep the witch centred on screen and scroll the world behind her. */
   updateCamera() {
     const { width, height } = this.app.screen;
-    this.witch.position.set(this.worldX, this.worldY);
+    this.player.sprite.position.set(this.worldX, this.worldY);
     this.camera.position.set(width / 2 - this.worldX, height / 2 - this.worldY);
   }
 

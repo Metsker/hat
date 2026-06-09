@@ -4,6 +4,7 @@
   import { World } from './lib/game/World.js';
   import { Brush } from './lib/game/Brush.js';
   import { loadDictionary } from './lib/draw/index.js';
+  import { loadGameAssets } from './lib/game/assets.js';
   import { progression } from './lib/game/progression.svelte.js';
   import Hud from './lib/ui/Hud.svelte';
   import FeedbackBanner from './lib/ui/FeedbackBanner.svelte';
@@ -26,13 +27,12 @@
         _app.destroy(true);
         return;
       }
-      _world = new World(_app);
-      const dict = await loadDictionary();
+      const [dict, assets] = await Promise.all([loadDictionary(), loadGameAssets()]);
       if (disposed) {
-        _world.destroy();
         _app.destroy(true);
         return;
       }
+      _world = new World(_app, { assets });
       dictionary = dict;
       _brush = new Brush(_app, { dictionary: dict, world: _world, onSpell: (s) => (lastSpell = s) });
       app = _app;
