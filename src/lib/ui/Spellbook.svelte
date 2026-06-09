@@ -1,8 +1,8 @@
 <script>
   // The player's collection of learned glyphs. Opened to look a glyph up (its
-  // real drawn shape, straight from the ported dictionary stroke templates);
-  // undiscovered glyphs show locked. Closed during casting - the player draws
-  // from memory (CONTEXT.md). Discovery is gated by progression; the debug flag
+  // node-graph shape, from the dictionary `nodePattern`s); undiscovered glyphs
+  // show locked. Closed during casting - the player draws from memory
+  // (CONTEXT.md). Discovery is gated by progression; the debug flag
   // (src/lib/debug.js) reveals everything.
   import { progression } from '../game/progression.svelte.js';
 
@@ -34,12 +34,35 @@
     return strokes.map((st) => st.map((p) => ({ x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s })));
   }
 
+  function dedupePoints(points) {
+    const seen = new Set();
+    const out = [];
+    for (const p of points) {
+      const key = `${p.x.toFixed(3)},${p.y.toFixed(3)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(p);
+    }
+    return out;
+  }
+
+  // A glyph preview: the shape as a polyline plus its snap nodes (corner dots)
+  // drawn on top, mirroring the in-game lattice. Each glyph carries a
+  // `nodePattern` - a corner polygon in grid coordinates.
+  function previewFor(entry) {
+    if (!Array.isArray(entry.nodePattern) || !entry.nodePattern.length) {
+      return { strokes: [], nodes: [] };
+    }
+    const strokes = fitToBox([entry.nodePattern.map(([c, r]) => ({ x: c, y: r }))]);
+    return { strokes, nodes: dedupePoints(strokes[0] ?? []) };
+  }
+
   const sigils = $derived(
     (dictionary?.sigils ?? []).map((s) => ({
       id: s.id,
       name: s.displayName,
       sub: s.element,
-      strokes: fitToBox(s.strokeTemplate?.strokes ?? []),
+      ...previewFor(s),
     })),
   );
   const signs = $derived(
@@ -47,7 +70,7 @@
       id: s.id,
       name: s.displayName,
       sub: s.semantic?.manifestation ?? 'modifier',
-      strokes: fitToBox(s.strokeTemplate?.strokes ?? []),
+      ...previewFor(s),
     })),
   );
   const total = $derived(sigils.length + signs.length);
@@ -73,6 +96,9 @@
             {#if discovered}
               {#each g.strokes as stroke}
                 <path d={pathData(stroke)} />
+              {/each}
+              {#each g.nodes as n}
+                <circle class="node" cx={n.x} cy={n.y} r="0.058" />
               {/each}
             {:else}
               <text class="lock" x="0.5" y="0.5" dominant-baseline="central" text-anchor="middle">?</text>
@@ -207,6 +233,10 @@
     stroke-width: 0.04;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .glyph circle.node {
+    fill: #ffb74d;
+    stroke: none;
   }
   .glyph .lock {
     fill: #6a6190;

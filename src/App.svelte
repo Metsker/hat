@@ -34,7 +34,7 @@
         return;
       }
       dictionary = dict;
-      _brush = new Brush(_app, { dictionary: dict, onSpell: (s) => (lastSpell = s) });
+      _brush = new Brush(_app, { dictionary: dict, world: _world, onSpell: (s) => (lastSpell = s) });
       app = _app;
       if (isDev) {
         // One handle for the whole game, for console + Playwright debugging.

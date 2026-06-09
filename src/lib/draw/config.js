@@ -1,75 +1,39 @@
 export const CONFIG = {
-  // String version tag shown in diagnostics.
-  appVersion: "0.1.0-poc",
-  input: {
-    // Canvas pixels; lower keeps more pointer samples, higher smooths noisy input.
-    minPointDistance: 1.4,
+  grid: {
+    // Canvas pixels between adjacent nodes of the persistent casting grid. The
+    // grid is fixed (centred on screen); a press just snaps to the nearest cell.
+    // Spacing is constant, so a shape drawn across more cells is literally
+    // bigger on screen.
+    spacingPx: 112,
 
-    // Canvas pixels; strokes shorter than this are ignored.
-    minStrokeLength: 7,
+    // Canvas pixels; a pointer sample within this of a node snaps onto it.
+    // Keep below half the spacing so a sample can't be claimed by two nodes.
+    snapRadiusPx: 22,
 
-    // Integer passes, usually 0..3; set to 0 to use raw points.
-    // Higher softens hand jitter but can distort sharp symbols.
-    smoothingPasses: 1
-  },
-  ring: {
-    // Canvas pixels; smallest ring radius accepted as spell paper boundary.
-    minRadius: 70
-  },
-  // spell ring layer (three layers); sigils are usually in the center layer
-  layers: {
-    // 0..1 normalized radius; center symbol area.
-    centerMax: 0.32,
-
-    // 0..1 normalized radius; middle symbol area.
-    middleMax: 0.66,
-
-    // 0..1 normalized radius; outer sign area.
-    outerMax: 0.94,
-
-    // 0..1 normalized radius; strokes beyond this are outside the spell boundary.
-    boundaryMax: 1.06,
-
-    // 0..1 normalized radius; marks symbols close to layer edges as ambiguous.
-    boundaryTolerance: 0.055
-  },
-  recognition: {
-    // 0..1 final recognizer score floor (kept at the simulator's value). Going
-    // lower starts misrecognizing stray marks - e.g. a lone line as the Column
-    // sign - so sigil leniency is handled by the compiler floor below and by the
-    // simplified sigil shapes, not by dropping this.
-    minConfidence: 0.48
+    // Grid-unit span that maps to full spell power. A shape spanning this many
+    // cells (or more) casts at the strongest effectScale; smaller draws scale
+    // down. This is the "bigger draw = stronger spell" knob.
+    referenceUnits: 5
   },
   compiler: {
-    // 0..1 minimum primary sigil confidence before a spell is valid. With the
-    // simplified primitive sigils, an intentionally-drawn glyph scores ~0.9 while
-    // a stray line scores ~0.6, so this floor sits between them: it filters
-    // obvious noise (a line no longer casts) without rejecting real drawing. Only
-    // this sigil-cast gate is raised; `minConfidence` stays low so signs and the
-    // messy-tolerance behaviour are unaffected.
+    // 0..1 minimum primary sigil confidence before a spell is valid. Recognition
+    // is now exact: a matched shape scores 1 (or 0.85 for a single-edge slip) and
+    // a non-match scores nothing, so this floor only filters the slip case - it
+    // never rejects a clean glyph.
     minimumPrimarySigilConfidence: 0.65,
 
-    // Count; unknown symbols above this increase instability.
+    // Count; unrecognized inner shapes above this increase instability.
     maxUnknownsBeforeInstability: 4
   },
   renderer: {
-    // CSS color; drawn ink color.
-    inkColor: "#241b16",
-
-    // CSS color; guide line color.
-    guideColor: "rgba(92, 74, 54, 0.28)",
-
-    // Count; default effect particle budget before element-specific scaling.
-    particleBaseCount: 130,
-
-    // Count; hard cap for effect particles.
-    particleCap: 360,
-
+    // Drawn-size -> spell power. effectScale = baseScale + sizeNorm *
+    // sigilSizeInfluence, clamped to [minScale, maxScale]. sizeNorm comes from
+    // the sigil's grid-unit span (config.grid.referenceUnits).
     effectSize: {
-      // 0..1+ multiplier; baseline effect size even for compact sigils.
+      // 0..1+ multiplier; baseline effect size even for the smallest sigil.
       baseScale: 1.28,
 
-      // Multiplier added from primary sigil sizeNorm; larger sigils produce larger effects.
+      // Multiplier added from the primary sigil's sizeNorm; bigger sigil, bigger effect.
       sigilSizeInfluence: 2.1,
 
       // 0..1+ multiplier; lower visual effect scale clamp.

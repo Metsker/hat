@@ -60,6 +60,7 @@ function invalidSpell(status, glyphAST, warnings = []) {
     manifestations: {},
     direction: { x: 0, y: 0, z: 1, xTiltDeg: 0, yTiltDeg: 0, tiltFromZDeg: 0 },
     directionCoherence: 0,
+    castIntervalScale: 1,
     gravity: 1,
     force: 0,
     spread: 0,
@@ -158,6 +159,13 @@ export function compileSpell({ glyphAST, config }) {
   const surfaceDirection = signs.length ? combineSignDirection(signs) : { x: 0, y: 0, strength: 0 };
   const directionCoherence = surfaceDirection.strength ?? 0;
   const signPower = signs.reduce((sum, sign) => sum + signInfluence(sign), 0);
+  // Speed signs each multiply the barrage's per-node cast interval (hasten 0.5x,
+  // slow 2x); they stack, so two hasten signs fire four times as fast. Pure rate
+  // modifiers - directionMode "none" keeps them out of the aim and manifestation.
+  const castIntervalScale = Math.min(
+    8,
+    Math.max(0.1, signs.reduce((scale, sign) => scale * (sign.semantic?.castIntervalScale ?? 1), 1))
+  );
   const active = Boolean(glyphAST.ring.complete);
   const prepared = !active;
   const primarySemantic = primary.semantic ?? {};
@@ -212,6 +220,7 @@ export function compileSpell({ glyphAST, config }) {
     manifestations,
     direction,
     directionCoherence,
+    castIntervalScale,
     gravity,
     force,
     spread,

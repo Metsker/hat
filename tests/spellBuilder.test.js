@@ -25,7 +25,6 @@ function glyphAST({
 
   return {
     type: "GlyphAST",
-    version: CONFIG.appVersion,
     ring: {
       found: true,
       complete: ringComplete,

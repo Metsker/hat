@@ -38,13 +38,13 @@
 
   function derive(spell) {
     if (!spell || !spell.ast) {
-      return { tone: 'idle', title: 'Draw a spell', detail: 'Draw a sigil, then a ring around it.' };
+      return { tone: 'idle', title: 'Draw a spell', detail: 'Draw a sigil (and signs), then wrap them to cast.' };
     }
     const { ast, ir } = spell;
     const ring = ast.ring;
 
     if (!ring || !ring.found) {
-      return { tone: 'idle', title: 'No ring yet', detail: 'Draw a circular spell ring (with a sigil inside it).' };
+      return { tone: 'idle', title: 'Not sealed', detail: 'Wrap your sigil and signs in any closed shape to cast.' };
     }
     if (ir.valid && ir.prepared) {
       return {
@@ -53,13 +53,16 @@
         detail: `Close the ring to cast - ${pct(ir.elementConfidence)} confident.`,
       };
     }
-    // Ring found but the spell is not valid - explain why.
-    const ringPart = ring.complete ? 'Ring sealed' : 'Ring open';
+    // Wrapped but the spell is not valid - explain why.
+    const ringPart = 'Wrapped';
+    if ((ast.warnings ?? []).includes('shapes-overlap')) {
+      return { tone: 'warn', title: 'Shapes overlap', detail: 'Keep the sigil, signs, and wrap from touching.' };
+    }
     if (ir.status === 'Multiple rings detected') {
-      return { tone: 'warn', title: 'Too many rings', detail: 'Use a single spell ring.' };
+      return { tone: 'warn', title: 'Too many wraps', detail: 'Use a single wrap.' };
     }
     if (ir.status === 'Multiple sigils detected') {
-      return { tone: 'warn', title: 'Too many sigils', detail: 'Keep one sigil in the centre.' };
+      return { tone: 'warn', title: 'Too many sigils', detail: 'Keep just one sigil inside the wrap.' };
     }
     if (ir.status === 'Ambiguous sigil') {
       return { tone: 'warn', title: 'Ambiguous sigil', detail: 'Two glyphs look alike - draw it more distinctly.' };
@@ -79,10 +82,10 @@
         detail: `${ringPart}. Too rough to cast (${pct(guess.confidence)}). Draw it cleaner.`,
       };
     }
-    return { tone: 'warn', title: 'No sigil recognized', detail: `${ringPart}. Draw a known sigil inside the ring.` };
+    return { tone: 'warn', title: 'No sigil recognized', detail: `${ringPart}. Draw a known sigil inside the wrap.` };
   }
 
-  const fb = $derived(flash ? { tone: 'cast', title: `Cast: ${pretty(flash.element)}!`, detail: 'The spell fires.' } : derive(spell));
+  const fb = $derived(flash ? { tone: 'cast', title: `Cast: ${pretty(flash.element)}!`, detail: 'The seal unleashes a barrage - one bolt per wrap node.' } : derive(spell));
 </script>
 
 <div class="banner {fb.tone}" role="status" aria-live="polite">

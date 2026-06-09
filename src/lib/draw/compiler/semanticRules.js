@@ -58,6 +58,9 @@ function manifestationId(sign) {
 
 function signDirection(sign) {
   switch (sign.semantic?.directionMode) {
+    case "none":
+      // Pure modifier: contributes no direction (node-graph signs).
+      return { x: 0, y: 0 };
     case "orientation":
       return vectorFromAngleDeg(sign.directedOrientationDeg ?? sign.orientationDeg);
     case "inward":
