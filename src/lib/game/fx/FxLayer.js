@@ -21,6 +21,8 @@ import { Container, Graphics, Sprite } from 'pixi.js';
 
 const TEX_RADIUS = 32; // px radius the white textures are baked at
 const GLOW_STEPS = 5; // alpha rings in the soft falloff
+const BEAM_TEX_W = 64; // px; baked beam bar, stretched to any length
+const BEAM_TEX_H = 16;
 
 export class FxLayer {
   /**
@@ -55,14 +57,23 @@ export class FxLayer {
     const ringG = new Graphics();
     ringG.circle(r, r, r * 0.88).stroke({ width: r * 0.12, color: 0xffffff, alpha: 1 });
 
+    // A horizontal bar with soft long edges - stretched/rotated for beams.
+    const beamG = new Graphics();
+    beamG.roundRect(0, 0, BEAM_TEX_W, BEAM_TEX_H, BEAM_TEX_H / 2).fill({ color: 0xffffff, alpha: 0.25 });
+    beamG
+      .roundRect(0, BEAM_TEX_H * 0.3, BEAM_TEX_W, BEAM_TEX_H * 0.4, BEAM_TEX_H * 0.2)
+      .fill({ color: 0xffffff, alpha: 0.95 });
+
     this._textures = {
       glow: this.app.renderer.generateTexture({ target: glowG, antialias: true }),
       core: this.app.renderer.generateTexture({ target: coreG, antialias: true }),
-      ring: this.app.renderer.generateTexture({ target: ringG, antialias: true })
+      ring: this.app.renderer.generateTexture({ target: ringG, antialias: true }),
+      beam: this.app.renderer.generateTexture({ target: beamG, antialias: true })
     };
     glowG.destroy();
     coreG.destroy();
     ringG.destroy();
+    beamG.destroy();
     return this._textures;
   }
 
@@ -72,8 +83,9 @@ export class FxLayer {
     let s = pool?.pop();
     if (!s) {
       s = new Sprite(texture);
-      s.anchor.set(0.5);
     }
+    s.anchor.set(0.5); // pool default; effects that re-anchor restore it on release
+    s.rotation = 0;
     s.tint = tint;
     s.blendMode = blendMode;
     s.alpha = 1;
@@ -181,7 +193,9 @@ export class FxLayer {
    * A flying orb with a comet tail, advancing along a unit vector until it has
    * travelled `distance` (or `shouldStop(x, y)` says so), then bursting in place.
    * `onStep(x, y, dt)` lets gameplay hook collisions into the flight; returning
-   * true detonates the bolt early at its current spot.
+   * true detonates the bolt early at its current spot. `steer(x, y, ux, uy)`
+   * may return a new unit vector each frame (homing bolts); position integrates
+   * incrementally so course changes hold.
    */
   projectile({
     x,
@@ -195,7 +209,8 @@ export class FxLayer {
     trailLength = 9,
     shouldStop = null,
     onStep = null,
-    onDone = null
+    onDone = null,
+    steer = null
   }) {
     const halo = this.sprite(this.textures.glow, { tint: color });
     const core = this.sprite(this.textures.core, {});
@@ -214,8 +229,16 @@ export class FxLayer {
 
     return this.spawn({
       update: (dt) => {
-        traveled += speed * dt;
-        head = { x: x + ux * traveled, y: y + uy * traveled };
+        if (steer) {
+          const next = steer(head.x, head.y, ux, uy);
+          if (next) {
+            ux = next.ux;
+            uy = next.uy;
+          }
+        }
+        const step = speed * dt;
+        traveled += step;
+        head = { x: head.x + ux * step, y: head.y + uy * step };
 
         // Drop a trail sample at the previous head position, fading the rest.
         const t = trail[trailHead];
@@ -238,6 +261,36 @@ export class FxLayer {
           for (const s of allSprites) this.release(s);
           this.burst({ x: head.x, y: head.y, color, radius, durationMs: 220 });
           onDone?.(head.x, head.y, hit);
+          return false;
+        }
+        return true;
+      }
+    });
+  }
+
+  /** An instant flash beam from (x, y) along `angle`, fading out in place. */
+  beam({ x, y, angle, length, width = 18, color, durationMs = 240 }) {
+    const bar = this.sprite(this.textures.beam, { tint: color });
+    const core = this.sprite(this.textures.beam, {});
+    for (const s of [bar, core]) {
+      s.anchor.set(0, 0.5);
+      s.position.set(x, y);
+      s.rotation = angle;
+    }
+    bar.scale.set(length / BEAM_TEX_W, width / BEAM_TEX_H);
+    core.scale.set(length / BEAM_TEX_W, (width * 0.45) / BEAM_TEX_H);
+    let elapsed = 0;
+    return this.spawn({
+      update: (dt) => {
+        elapsed += dt;
+        const k = Math.min(1, elapsed / durationMs);
+        bar.alpha = 0.85 * (1 - k);
+        core.alpha = 1 - k;
+        if (k >= 1) {
+          bar.anchor.set(0.5); // restore pool defaults
+          core.anchor.set(0.5);
+          this.release(bar);
+          this.release(core);
           return false;
         }
         return true;

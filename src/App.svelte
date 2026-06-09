@@ -8,6 +8,7 @@
   import { Tilemap } from './lib/game/Tilemap.js';
   import { Enemies } from './lib/game/Enemies.js';
   import { SpellSystem } from './lib/game/SpellSystem.js';
+  import { registerElementBehaviors } from './lib/game/spellBehaviors.js';
   import { gameState } from './lib/game/gameState.svelte.js';
   import GameOver from './lib/ui/GameOver.svelte';
   import arenaLevel from './lib/game/levels/arena.json';
@@ -57,6 +58,7 @@
       _world.setTilemap(new Tilemap(assets, arenaLevel));
       _enemies = new Enemies(_app, _world);
       _spells = new SpellSystem(_app, _world, _enemies);
+      registerElementBehaviors(_spells);
       dictionary = dict;
       _brush = new Brush(_app, {
         dictionary: dict,

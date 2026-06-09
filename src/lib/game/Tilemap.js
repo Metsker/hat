@@ -44,6 +44,9 @@ export class Tilemap {
       }
     }
 
+    /** @type {Map<number, import('pixi.js').Sprite>} tileIndex -> rampart rock (earth walls) */
+    this._ramparts = new Map();
+
     this.container = new Container();
     this.buildSprites(level);
   }
@@ -79,7 +82,46 @@ export class Tilemap {
   /** Is tile (tx, ty) walkable floor? Outside the grid counts as blocked. */
   isWalkableTile(tx, ty) {
     if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
-    return this.solid[ty * this.width + tx] === 0;
+    const i = ty * this.width + tx;
+    return this.solid[i] === 0 && !this._ramparts.has(i);
+  }
+
+  /**
+   * Raise a temporary stone rampart on a floor tile (the earth seal's wall).
+   * It becomes solid to movement and pathfinding until lowerWall(). Refuses
+   * tiles that are already blocked or currently occupied by the witch or an
+   * enemy (nothing gets entombed). Returns whether the wall went up.
+   */
+  raiseWall(tx, ty, { world = null, enemies = null } = {}) {
+    if (!this.isWalkableTile(tx, ty)) return false;
+    const cx = (tx + 0.5) * this.tilePx;
+    const cy = (ty + 0.5) * this.tilePx;
+    const clearance = this.tilePx / 2 + 14;
+    if (world && Math.abs(world.worldX - cx) < clearance && Math.abs(world.worldY - cy) < clearance) {
+      return false;
+    }
+    if (enemies) {
+      let occupied = false;
+      enemies.queryCircle(cx, cy, clearance, () => {
+        occupied = true;
+      });
+      if (occupied) return false;
+    }
+    const rock = new Sprite(this.tiles[49]); // the stacked-rocks tile
+    rock.scale.set(this.level.scale);
+    rock.position.set(tx * this.tilePx, ty * this.tilePx);
+    this.container.addChild(rock);
+    this._ramparts.set(ty * this.width + tx, rock);
+    return true;
+  }
+
+  /** Crumble a rampart raised by raiseWall. */
+  lowerWall(tx, ty) {
+    const i = ty * this.width + tx;
+    const rock = this._ramparts.get(i);
+    if (!rock) return;
+    this._ramparts.delete(i);
+    rock.destroy();
   }
 
   /** Does a circle at world (x, y) with `radius` overlap any solid tile? */

@@ -52,6 +52,7 @@ function invalidSpell(status, glyphAST, warnings = []) {
     direction: { x: 0, y: 0, z: 1, xTiltDeg: 0, yTiltDeg: 0, tiltFromZDeg: 0 },
     directionCoherence: 0,
     castIntervalScale: 1,
+    mods: {},
     gravity: 1,
     force: 0,
     spread: 0,
@@ -152,6 +153,18 @@ export function compileSpell({ glyphAST, config }) {
     8,
     Math.max(0.1, signs.reduce((scale, sign) => scale * (sign.semantic?.castIntervalScale ?? 1), 1))
   );
+  // Free-form behavior modifiers: numeric knobs under a sign's `semantic.mods`
+  // are summed key-wise into ir.mods (split bolts, pierce, echo, seek, orbit,
+  // ...). This is the extensible channel for new signs - one authored in the
+  // glyph editor with a fresh mods key reaches the game's effect behaviors
+  // without any compiler change. Deliberately deterministic: counts, not
+  // influence-weighted floats.
+  const mods = {};
+  for (const sign of signs) {
+    for (const [key, value] of Object.entries(sign.semantic?.mods ?? {})) {
+      if (typeof value === "number") mods[key] = (mods[key] ?? 0) + value;
+    }
+  }
   const active = Boolean(glyphAST.ring.complete);
   const prepared = !active;
   const primarySemantic = primary.semantic ?? {};
@@ -207,6 +220,7 @@ export function compileSpell({ glyphAST, config }) {
     direction,
     directionCoherence,
     castIntervalScale,
+    mods,
     gravity,
     force,
     spread,

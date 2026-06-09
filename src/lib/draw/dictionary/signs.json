@@ -96,5 +96,60 @@
       "directionMode": "none",
       "castIntervalScale": 2
     }
+  },
+  {
+    "id": "split",
+    "displayName": "Split",
+    "nodePattern": [[0, 2], [0, 0], [1, 1], [2, 0], [2, 2]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "split": 2
+      }
+    }
+  },
+  {
+    "id": "pierce",
+    "displayName": "Pierce",
+    "nodePattern": [[0, 0], [2, 0], [1, 0], [1, 2]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "pierce": 3
+      }
+    }
+  },
+  {
+    "id": "echo",
+    "displayName": "Echo",
+    "nodePattern": [[0, 2], [0, 1], [1, 1], [1, 0], [2, 0]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "echo": 1
+      }
+    }
+  },
+  {
+    "id": "seek",
+    "displayName": "Seek",
+    "nodePattern": [[2, 0], [0, 0], [0, 2], [1, 2], [1, 1]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "seek": 1
+      }
+    }
+  },
+  {
+    "id": "orbit",
+    "displayName": "Orbit",
+    "nodePattern": [[1, 0], [1, 2], [1, 1], [0, 1], [2, 1]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "orbit": 1
+      }
+    }
   }
 ]

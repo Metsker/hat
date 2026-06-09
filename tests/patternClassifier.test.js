@@ -181,3 +181,33 @@ test("every sigil casts when wrapped, and bigger sigil = stronger", () => {
     assert.ok(big.effectScale > small.effectScale, `${entry.id}: ${big.effectScale} !> ${small.effectScale}`);
   }
 });
+
+test("sign mods aggregate key-wise into ir.mods (split + pierce + echo)", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const split = place(sign("split").nodePattern, 5, 1);
+  const pierce = place(sign("pierce").nodePattern, 1, 5);
+  const echo = place(sign("echo").nodePattern, 5, 5);
+  const { ir } = compile([fire, split, pierce, echo, wrap(9)]);
+  assert.equal(ir.active, true);
+  assert.equal(ir.mods.split, sign("split").semantic.mods.split);
+  assert.equal(ir.mods.pierce, sign("pierce").semantic.mods.pierce);
+  assert.equal(ir.mods.echo, sign("echo").semantic.mods.echo);
+});
+
+test("stacked mod signs sum (two splits = double the extra bolts)", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const a = place(sign("split").nodePattern, 6, 1);
+  const b = place(sign("split").nodePattern, 1, 6);
+  const { ir } = compile([fire, a, b, wrap(10)]);
+  assert.equal(ir.active, true);
+  assert.equal(ir.mods.split, 2 * sign("split").semantic.mods.split);
+});
+
+test("mod signs are pure modifiers: they do not aim the spell", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const seek = place(sign("seek").nodePattern, 5, 5);
+  const { ir } = compile([fire, seek, wrap(9)]);
+  assert.equal(ir.active, true);
+  assert.equal(ir.mods.seek, 1);
+  assert.equal(Math.hypot(ir.direction.x, ir.direction.y), 0);
+});
