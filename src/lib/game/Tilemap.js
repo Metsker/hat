@@ -1,5 +1,5 @@
 import { Container, Sprite } from 'pixi.js';
-import { TILESET_COLS } from './assets.js';
+import { tileIndexFor } from './tileArt.js';
 
 /**
  * Tile-grid level: renders a JSON level with the dungeon tileset and answers
@@ -21,19 +21,6 @@ import { TILESET_COLS } from './assets.js';
  * static sprites in one container - it batches into a few draw calls and is
  * never re-recorded.
  */
-
-// Tileset indices (10x10 grid, row-major - see docs in the map editor).
-const FLOOR_TILES = [12, 13, 22, 23, 32, 33];
-const WALL_FACE_TILES = [1, 2, 3, 4];
-const WALL_TOP_TILES = [6, 7, 8, 9];
-
-/** Small deterministic per-cell hash -> [0, 1). */
-function cellNoise(x, y) {
-  let h = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
-  h = (h ^ (h >> 13)) * 1274126177;
-  h = (h ^ (h >> 16)) >>> 0;
-  return h / 4294967296;
-}
 
 export class Tilemap {
   /**
@@ -65,16 +52,8 @@ export class Tilemap {
     const scale = level.scale;
     for (let y = 0; y < this.height; y += 1) {
       for (let x = 0; x < this.width; x += 1) {
-        const ch = this.grid[y]?.[x] ?? ' ';
-        if (ch === ' ') continue; // void renders nothing
-        let index;
-        if (ch === '#') {
-          const floorBelow = (this.grid[y + 1]?.[x] ?? ' ') === '.';
-          const variants = floorBelow ? WALL_FACE_TILES : WALL_TOP_TILES;
-          index = variants[Math.floor(cellNoise(x, y) * variants.length)];
-        } else {
-          index = FLOOR_TILES[Math.floor(cellNoise(x, y) * FLOOR_TILES.length)];
-        }
+        const index = tileIndexFor(this.grid, x, y);
+        if (index < 0) continue; // void renders nothing
         const s = new Sprite(this.tiles[index]);
         s.scale.set(scale);
         s.position.set(x * this.tilePx, y * this.tilePx);

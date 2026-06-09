@@ -78,11 +78,58 @@ function dictionaryEditorApi() {
   };
 }
 
+// Dev-only API for the map editor (map-editor.html) - same idea as the
+// dictionary endpoint: it edits the level JSON the game ships with, in place.
+function levelEditorApi() {
+  const file = fileURLToPath(new URL('./src/lib/game/levels/arena.json', import.meta.url));
+
+  const readBody = (req) =>
+    new Promise((resolve, reject) => {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => resolve(raw));
+      req.on('error', reject);
+    });
+
+  const sendJson = (res, status, body) => {
+    res.statusCode = status;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify(body));
+  };
+
+  return {
+    name: 'level-editor-api',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__editor/level', async (req, res) => {
+        try {
+          if (req.method === 'GET') {
+            sendJson(res, 200, JSON.parse(await readFile(file, 'utf8')));
+            return;
+          }
+          if (req.method === 'POST') {
+            const level = JSON.parse(await readBody(req));
+            if (!Array.isArray(level.rows) || !level.width || !level.height) {
+              throw new Error('Body must be a level ({ width, height, rows, ... })');
+            }
+            await writeFile(file, JSON.stringify(level, null, 2) + '\n');
+            sendJson(res, 200, { ok: true });
+            return;
+          }
+          sendJson(res, 405, { error: `Method ${req.method} not allowed` });
+        } catch (err) {
+          sendJson(res, 500, { error: String(err?.message ?? err) });
+        }
+      });
+    },
+  };
+}
+
 // The pixel-art packs live in ../hat/assets (the raw source of truth). Runtime
 // art the game loads by URL is copied into ./public/assets as the game grows;
 // the running skeleton draws placeholders with Graphics so it needs no art.
 export default defineConfig({
-  plugins: [svelte(), dictionaryEditorApi()],
+  plugins: [svelte(), dictionaryEditorApi(), levelEditorApi()],
   server: {
     port: 5173,
     host: true,

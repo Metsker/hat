@@ -1,4 +1,5 @@
 import { Assets, Rectangle, Texture } from 'pixi.js';
+import { TILE_SOURCE_PX, TILESET_COLS, TILESET_ROWS } from './tileArt.js';
 
 /**
  * Runtime art loading + slicing. Sources are clean-named copies (in
@@ -13,9 +14,8 @@ import { Assets, Rectangle, Texture } from 'pixi.js';
  * rest of the game only ever touches ready Texture[] arrays.
  */
 
-export const TILE_SOURCE_PX = 16; // tileset cell size in the source image
-export const TILESET_COLS = 10;
-export const TILESET_ROWS = 10;
+export { TILE_SOURCE_PX, TILESET_COLS, TILESET_ROWS } from './tileArt.js';
+
 const ENEMY_FRAME_PX = 32;
 
 export const ENEMY_KINDS = ['skeleton1', 'skeleton2', 'vampire'];
