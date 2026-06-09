@@ -64,9 +64,6 @@
     if (ir.status === 'Multiple sigils detected') {
       return { tone: 'warn', title: 'Too many sigils', detail: 'Keep just one sigil inside the wrap.' };
     }
-    if (ir.status === 'Ambiguous sigil') {
-      return { tone: 'warn', title: 'Ambiguous sigil', detail: 'Two glyphs look alike - draw it more distinctly.' };
-    }
     if (ast.primarySigil) {
       return {
         tone: 'warn',

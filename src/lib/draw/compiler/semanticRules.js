@@ -1,20 +1,15 @@
-import { clamp, clampSigned, vectorFromAngleDeg } from "../utils/geometry.js";
+// Sign semantics -> spell-parameter aggregation. Signs are matched exactly by
+// the node-graph recognizer, so a sign's whole meaning rides on its dictionary
+// `semantic` block: a manifestation id, an optional fixed direction, and flat
+// stat deltas. (The freehand-era shape-feature deltas - axis dominance, stroke
+// imbalance, convergence profiles - are gone; a drawn sign no longer carries
+// per-stroke geometry.)
+
+import { clamp, vectorFromAngleDeg } from "../utils/geometry.js";
 
 const DELTA_TARGETS = ["force", "focus", "spread", "range", "lifetimeBias"];
 
 const INWARD_DIRECTION_OFFSET_DEG = 180;
-
-const SIGN_SHAPE_TUNING = {
-  forceImbalanceOffset: 0.08,
-  forceImbalanceScale: 0.34,
-  forceMax: 0.18,
-  focusElongationOffset: 0.12,
-  focusElongationScale: 0.2,
-  focusMax: 0.12,
-  directionAxisOffset: 0.1,
-  directionAxisScale: 0.95,
-  directionMax: 0.58
-};
 
 const SIGN_INFLUENCE_TUNING = {
   sizeBase: 0.68,
@@ -32,24 +27,7 @@ const SIGN_INFLUENCE_TUNING = {
   distanceScale: 0.34,
   distanceMin: 0.58,
   distanceMax: 1.14,
-  featureBoostBase: 1,
-  featureBoostMin: 0.35,
-  featureBoostMax: 1.85,
   minimumDirectionMagnitude: 0.001
-};
-
-const CONVERGENCE_TUNING = {
-  pointScale: 0.42,
-  pointLimit: 0.5,
-  radiusBase: 0.3,
-  radiusStrengthScale: 0.16,
-  radiusSizeScale: 0.42,
-  radiusInnerBiasScale: 0.04,
-  radiusMin: 0.06,
-  radiusMax: 0.3,
-  rigidityBase: 0.58,
-  rigiditySizeScale: 2.1,
-  rigidityRadiusScale: 0.18
 };
 
 function manifestationId(sign) {
@@ -69,35 +47,6 @@ function signDirection(sign) {
     default:
       return vectorFromAngleDeg(sign.angleDeg);
   }
-}
-
-function signShapeDeltas(sign) {
-  const shape = sign.shape ?? {};
-  const axisDominance = shape.axisDominance ?? 0;
-  const strokeLengthImbalance = shape.strokeLengthImbalance ?? 0;
-  const elongationNorm = shape.elongationNorm ?? 0;
-
-  return {
-    force: clamp(
-      (strokeLengthImbalance - SIGN_SHAPE_TUNING.forceImbalanceOffset) *
-        SIGN_SHAPE_TUNING.forceImbalanceScale,
-      0,
-      SIGN_SHAPE_TUNING.forceMax
-    ),
-    focus: clamp(
-      (elongationNorm - SIGN_SHAPE_TUNING.focusElongationOffset) * SIGN_SHAPE_TUNING.focusElongationScale,
-      0,
-      SIGN_SHAPE_TUNING.focusMax
-    ),
-    spread: 0,
-    range: 0,
-    lifetimeBias: 0,
-    directionWeight: clamp(
-      (axisDominance - SIGN_SHAPE_TUNING.directionAxisOffset) * SIGN_SHAPE_TUNING.directionAxisScale,
-      0,
-      SIGN_SHAPE_TUNING.directionMax
-    )
-  };
 }
 
 export function signInfluence(sign) {
@@ -132,79 +81,6 @@ export function signInfluence(sign) {
   );
 }
 
-function convergenceProfile(weightedSigns, strength) {
-  const totalInfluence = weightedSigns.reduce((sum, entry) => sum + entry.influence, 0);
-  if (!totalInfluence) {
-    return {
-      point: { x: 0, y: 0 },
-      radius: CONVERGENCE_TUNING.radiusMax,
-      rigidity: 0
-    };
-  }
-
-  const weighted = weightedSigns.reduce(
-    (sum, { sign, influence }) => {
-      const radial = clamp(sign.radiusNorm ?? 0.5);
-      const direction = vectorFromAngleDeg(sign.angleDeg ?? 0);
-      const size = sign.sizeNorm ?? 0;
-      const placementWeight = influence * (0.7 + radial * 0.45);
-
-      return {
-        x: sum.x + direction.x * radial * placementWeight,
-        y: sum.y + direction.y * radial * placementWeight,
-        placementWeight: sum.placementWeight + placementWeight,
-        size: sum.size + size * influence,
-        radius: sum.radius + radial * influence
-      };
-    },
-    { x: 0, y: 0, placementWeight: 0, size: 0, radius: 0 }
-  );
-
-  const averageSize = weighted.size / totalInfluence;
-  const averageRadius = weighted.radius / totalInfluence;
-  const x =
-    weighted.placementWeight > 0
-      ? (weighted.x / weighted.placementWeight) * CONVERGENCE_TUNING.pointScale
-      : 0;
-  const y =
-    weighted.placementWeight > 0
-      ? (weighted.y / weighted.placementWeight) * CONVERGENCE_TUNING.pointScale
-      : 0;
-
-  return {
-    point: {
-      x: clampSigned(x, CONVERGENCE_TUNING.pointLimit),
-      y: clampSigned(y, CONVERGENCE_TUNING.pointLimit)
-    },
-    radius: clamp(
-      CONVERGENCE_TUNING.radiusBase -
-        strength * CONVERGENCE_TUNING.radiusStrengthScale -
-        averageSize * CONVERGENCE_TUNING.radiusSizeScale +
-        (1 - averageRadius) * CONVERGENCE_TUNING.radiusInnerBiasScale,
-      CONVERGENCE_TUNING.radiusMin,
-      CONVERGENCE_TUNING.radiusMax
-    ),
-    rigidity: clamp(
-      strength *
-        (CONVERGENCE_TUNING.rigidityBase +
-          averageSize * CONVERGENCE_TUNING.rigiditySizeScale +
-          averageRadius * CONVERGENCE_TUNING.rigidityRadiusScale)
-    )
-  };
-}
-
-function signDirectionWeight(sign) {
-  const featureDeltas = signShapeDeltas(sign);
-  return (
-    signInfluence(sign) *
-    clamp(
-      SIGN_INFLUENCE_TUNING.featureBoostBase + featureDeltas.directionWeight,
-      SIGN_INFLUENCE_TUNING.featureBoostMin,
-      SIGN_INFLUENCE_TUNING.featureBoostMax
-    )
-  );
-}
-
 export function aggregateManifestations(signs) {
   if (!signs.length) {
     return {
@@ -224,24 +100,14 @@ export function aggregateManifestations(signs) {
   signs.forEach((sign) => {
     const id = manifestationId(sign);
     const influence = signInfluence(sign);
-    const group = groups.get(id) ?? { id, totalInfluence: 0, signs: [] };
+    const group = groups.get(id) ?? { id, totalInfluence: 0 };
     group.totalInfluence += influence;
-    group.signs.push({ sign, influence });
     groups.set(id, group);
   });
 
   const sortedGroups = [...groups.values()].sort((a, b) => b.totalInfluence - a.totalInfluence);
   const manifestations = Object.fromEntries(
-    sortedGroups.map((group) => {
-      const strength = clamp(group.totalInfluence);
-      const base = { strength };
-
-      if (group.id === "convergence") {
-        return [group.id, { ...base, ...convergenceProfile(group.signs, strength) }];
-      }
-
-      return [group.id, base];
-    })
+    sortedGroups.map((group) => [group.id, { strength: clamp(group.totalInfluence) }])
   );
 
   return {
@@ -254,7 +120,7 @@ export function aggregateManifestations(signs) {
 export function combineSignDirection(signs) {
   const vector = signs.reduce(
     (sum, sign) => {
-      const influence = signDirectionWeight(sign);
+      const influence = signInfluence(sign);
       const direction = signDirection(sign);
       return {
         x: sum.x + direction.x * influence,
@@ -283,12 +149,8 @@ export function aggregateSemanticDeltas(signs) {
     (sum, sign) => {
       const influence = signInfluence(sign);
       const semantic = sign.semantic ?? {};
-      const featureDeltas = signShapeDeltas(sign);
       return Object.fromEntries(
-        DELTA_TARGETS.map((target) => [
-          target,
-          sum[target] + ((semantic[target] ?? 0) + featureDeltas[target]) * influence
-        ])
+        DELTA_TARGETS.map((target) => [target, sum[target] + (semantic[target] ?? 0) * influence])
       );
     },
     { force: 0, focus: 0, spread: 0, range: 0, lifetimeBias: 0 }

@@ -22,18 +22,9 @@ const STABILITY_TUNING = {
   instabilityFallback: 0.5,
   unknownPenaltyMax: 0.34,
   unknownPenaltyScale: 0.24,
-  ambiguityGrace: 0.14,
   boundaryPenalty: 0.08,
   centerPenalty: 0.16
 };
-
-function topMatchCompetitorConfidence(recognition) {
-  return (
-    recognition?.diagnostics?.topMatches?.find((score) => score.kind !== recognition.kind || score.id !== recognition.id)
-      ?.confidence ??
-    0
-  );
-}
 
 export function calculateSpellQuality(glyphAST) {
   const ringQuality = glyphAST.ring?.neatness ?? 0;
@@ -65,12 +56,6 @@ export function calculateSpellStability(glyphAST, config) {
     ((glyphAST.unknowns?.length ?? 0) / config.compiler.maxUnknownsBeforeInstability) *
       STABILITY_TUNING.unknownPenaltyScale
   );
-  const ambiguityPenalty = Math.max(
-    0,
-    topMatchCompetitorConfidence(glyphAST.primarySigil) -
-      (glyphAST.primarySigil?.confidence ?? 0) +
-      STABILITY_TUNING.ambiguityGrace
-  );
   const boundaryPenalty = (glyphAST.warnings ?? []).includes(GLYPH_WARNINGS.symbolNearLayerBoundary)
     ? STABILITY_TUNING.boundaryPenalty
     : 0;
@@ -86,7 +71,6 @@ export function calculateSpellStability(glyphAST, config) {
         STABILITY_TUNING.radialSymmetry +
       inverseInstability * STABILITY_TUNING.inverseInstability -
       unknownPenalty -
-      ambiguityPenalty -
       boundaryPenalty -
       centerPenalty
   );

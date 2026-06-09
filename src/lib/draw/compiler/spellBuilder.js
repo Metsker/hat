@@ -9,8 +9,6 @@ import {
 import { directionFromSurfaceVector } from "./spellDirection.js";
 import { calculateSpellQuality, calculateSpellStability } from "./spellQuality.js";
 
-const PRIMARY_SIGIL_AMBIGUITY_GAP = 0.05;
-
 const SUPPORTED_ELEMENTS = new Set(["fire", "water", "wind", "earth", "light"]);
 
 const SPELL_PARAMETER_TUNING = {
@@ -34,13 +32,6 @@ const SPELL_PARAMETER_TUNING = {
 const PHYSICS_TUNING = {
   levitationGravityScale: 0.42
 };
-
-function sameKindAlternateConfidence(recognition) {
-  return (
-    recognition.diagnostics?.topMatches?.find((score) => score.kind === recognition.kind && score.id !== recognition.id)?.confidence ??
-    0
-  );
-}
 
 function invalidSpell(status, glyphAST, warnings = []) {
   const ringComplete = Boolean(glyphAST.ring?.complete);
@@ -135,11 +126,6 @@ export function compileSpell({ glyphAST, config }) {
 
   if (primary.confidence < config.compiler.minimumPrimarySigilConfidence) {
     return invalidSpell("Invalid spell", glyphAST, [GLYPH_WARNINGS.primarySigilConfidenceLow]);
-  }
-
-  const confidenceGap = primary.confidence - sameKindAlternateConfidence(primary);
-  if (confidenceGap < PRIMARY_SIGIL_AMBIGUITY_GAP) {
-    return invalidSpell("Ambiguous sigil", glyphAST, [GLYPH_WARNINGS.primarySigilAmbiguous]);
   }
 
   if (!primary.element) {

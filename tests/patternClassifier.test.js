@@ -116,11 +116,12 @@ test("two sigils inside one wrap are rejected as multiple sigils", () => {
 });
 
 test("the primary sigil carries its pixel centre (the barrage's emitter)", () => {
-  const fire = place(sigil("fire").nodePattern, 2, 2); // nodes (2,3),(3,3),(3,2)
+  const fire = place(sigil("fire").nodePattern, 2, 2);
   const { glyphAST } = compile([fire, wrap(8)]);
-  // Centroid of the three distinct nodes, in pixels (anchor at origin).
-  const cx = ((2 + 3 + 3) / 3) * SPACING;
-  const cy = ((3 + 3 + 2) / 3) * SPACING;
+  // Centroid of the distinct placed nodes, in pixels (anchor at origin).
+  const distinct = [...new Map(fire.map((n) => [`${n.c},${n.r}`, n])).values()];
+  const cx = (distinct.reduce((s, n) => s + n.c, 0) / distinct.length) * SPACING;
+  const cy = (distinct.reduce((s, n) => s + n.r, 0) / distinct.length) * SPACING;
   assert.ok(glyphAST.primarySigil.center, "no sigil centre");
   assert.ok(Math.abs(glyphAST.primarySigil.center.x - cx) < 1e-6);
   assert.ok(Math.abs(glyphAST.primarySigil.center.y - cy) < 1e-6);

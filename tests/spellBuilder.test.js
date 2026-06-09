@@ -125,11 +125,6 @@ test("compiles effect direction as paper-local 3D tilt", () => {
           orientationDeg: 90,
           directedOrientationDeg: 90,
           radialFacing: "outward",
-          shape: {
-            axisDominance: 0.4,
-            strokeLengthImbalance: 0.12,
-            elongationNorm: 0.16
-          },
           semantic: {
             directionMode: "orientation"
           }
@@ -168,11 +163,6 @@ test("compiles a left-side column sign as rightward flow", () => {
           orientationDeg: 270,
           directedOrientationDeg: 270,
           radialFacing: "outward",
-          shape: {
-            axisDominance: 0.4,
-            strokeLengthImbalance: 0.16,
-            elongationNorm: 0.22
-          },
           semantic: {
             manifestation: "column",
             directionMode: "inward",
@@ -208,11 +198,6 @@ test("compiles balanced levitation signs as zero-gravity suspension", () => {
     orientationDeg: angleDeg,
     directedOrientationDeg: angleDeg,
     radialFacing: "outward",
-    shape: {
-      axisDominance: 0.4,
-      strokeLengthImbalance: 0.1,
-      elongationNorm: 0.18
-    },
     semantic: {
       manifestation: "levitation",
       directionMode: "orientation",
@@ -257,11 +242,6 @@ test("keeps independent manifestations active in the same spell", () => {
       orientationDeg: 0,
       directedOrientationDeg: 0,
       radialFacing: "outward",
-      shape: {
-        axisDominance: 0.4,
-        strokeLengthImbalance: 0.1,
-        elongationNorm: 0.18
-      },
       semantic: {
         manifestation: "levitation",
         directionMode: "orientation",
@@ -284,11 +264,6 @@ test("keeps independent manifestations active in the same spell", () => {
       orientationDeg: 0,
       directedOrientationDeg: 0,
       radialFacing: "inward",
-      shape: {
-        axisDominance: 0.36,
-        strokeLengthImbalance: 0.08,
-        elongationNorm: 0.2
-      },
       semantic: {
         manifestation: "convergence",
         directionMode: "inward",
@@ -313,9 +288,6 @@ test("keeps independent manifestations active in the same spell", () => {
   assert.ok(spellIR.manifestations.levitation.strength > 0);
   assert.ok(spellIR.manifestations.convergence.strength > 0);
   assert.ok(spellIR.gravity < 1);
-  assert.equal(typeof spellIR.manifestations.convergence.point.x, "number");
-  assert.equal(typeof spellIR.manifestations.convergence.point.y, "number");
-  assert.ok(spellIR.manifestations.convergence.radius > 0);
 });
 
 test("represents a closed invalid ring without a duplicate IR state", () => {

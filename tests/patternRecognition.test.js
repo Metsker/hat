@@ -93,22 +93,24 @@ test("an unrelated shape (a plain line) is not recognized", () => {
   assert.equal(matchShape(line, sigils), null);
 });
 
-test("an open right angle (the triangle minus its hypotenuse) is not fire", () => {
-  // Fire is the closed triangle (0,1)-(1,1)-(1,0)-(0,1). This L draws only two of
-  // its three edges; the missing hypotenuse makes it a different, open shape.
+test("an open right angle (not a known closed shape) is not recognized", () => {
+  // Two perpendicular edges with no closing third side match no sigil: a missing
+  // edge is never forgiven, so an incomplete triangle stays unrecognized.
   const ell = [{ c: 1, r: 2 }, { c: 2, r: 2 }, { c: 2, r: 1 }];
   assert.equal(matchShape(ell, sigils), null);
 });
 
 test("a stray extra edge on a sigil is still forgiven", () => {
-  // The full fire triangle plus a tail to the 4th corner (0,0): every template edge
-  // is still present and the extra edge stays inside the same bounding box, so this
-  // is a tolerated stray mark, not a missing edge.
-  const fireWithSpur = [
-    { c: 0, r: 1 }, { c: 1, r: 1 }, { c: 1, r: 0 }, { c: 0, r: 1 }, { c: 0, r: 0 }
-  ];
+  // The full fire triangle (from the dictionary) plus one stray tail edge: every
+  // template edge is still present, so this is a tolerated stray mark, not a
+  // missing edge - it must still read as fire, just at reduced confidence.
+  const fire = sigil("fire");
+  const path = fire.nodePattern.map(([c, r]) => ({ c, r }));
+  const tail = { c: path[0].c, r: path[0].r - 1 }; // one edge off the start corner
+  const fireWithSpur = [...path, tail];
   const match = matchShape(fireWithSpur, sigils);
   assert.equal(match?.entry.id, "fire");
+  assert.ok(match.confidence < 1);
 });
 
 test("snapping raw pointer input recovers the shape at any scale", () => {
