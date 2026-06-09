@@ -5,6 +5,8 @@
   import { Brush } from './lib/game/Brush.js';
   import { loadDictionary } from './lib/draw/index.js';
   import { loadGameAssets } from './lib/game/assets.js';
+  import { Tilemap } from './lib/game/Tilemap.js';
+  import arenaLevel from './lib/game/levels/arena.json';
   import { progression } from './lib/game/progression.svelte.js';
   import Hud from './lib/ui/Hud.svelte';
   import FeedbackBanner from './lib/ui/FeedbackBanner.svelte';
@@ -33,6 +35,7 @@
         return;
       }
       _world = new World(_app, { assets });
+      _world.setTilemap(new Tilemap(assets, arenaLevel));
       dictionary = dict;
       _brush = new Brush(_app, { dictionary: dict, world: _world, onSpell: (s) => (lastSpell = s) });
       app = _app;

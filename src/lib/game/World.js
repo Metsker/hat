@@ -41,7 +41,7 @@ export class World {
     this.overlay = new Container(); // zone/effect gameplay visuals above actors
     this.camera.addChild(this.ground, this.entities, this.overlay);
 
-    /** @type {{ isSolidCircle?: (x:number,y:number,r:number)=>boolean }|null} set by Tilemap */
+    /** @type {import('./Tilemap.js').Tilemap|null} set via setTilemap */
     this.tilemap = null;
 
     this.player = new Player(assets);
@@ -61,6 +61,16 @@ export class World {
     app.ticker.add(this._tick);
     this._resize = () => this.updateCamera();
     app.renderer.on('resize', this._resize);
+  }
+
+  /** Install the level: render it under the actors and start the player at its spawn. */
+  setTilemap(tilemap) {
+    this.tilemap = tilemap;
+    this.ground.addChild(tilemap.container);
+    const spawn = tilemap.spawnWorld();
+    this.worldX = spawn.x;
+    this.worldY = spawn.y;
+    this.updateCamera();
   }
 
   /** @param {KeyboardEvent} e */
