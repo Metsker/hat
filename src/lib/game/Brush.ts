@@ -54,6 +54,26 @@ const NODE_RADIUS = 11; // px; the dot itself
 const NODE_HIT_RADIUS = 22; // px; halo on a lit node
 const TIP_RADIUS = 7; // px; marker on the live pointer while dragging, before it snaps
 
+// Additive bloom for the ink. The World dims the floor (see AMBIENT_*), so the
+// cast lines need to read as light sources. Rather than a per-object blur filter
+// or a render-target lightmap (both costly), the glow is a few stacked, widening,
+// fading passes of the *same* line/node geometry, drawn into an 'add'-blended
+// Graphics under the crisp ink. Stacked additively over the dark floor they
+// approximate a soft halo that spills light onto the surrounding tiles - no
+// filters, no render targets, batched into the existing per-frame ink redraw.
+// Tune widths/alphas to taste; alpha may exceed the listed values where passes
+// or neighbouring lights overlap (that is the bloom).
+const LINK_GLOW_STEPS: ReadonlyArray<{ width: number; alpha: number }> = [
+  { width: LINK_WIDTH * 5.5, alpha: 0.045 }, // broad, faint outer wash
+  { width: LINK_WIDTH * 3.0, alpha: 0.07 }, // mid halo
+  { width: LINK_WIDTH * 1.6, alpha: 0.11 } // tight inner glow hugging the line
+];
+const NODE_GLOW_STEPS: ReadonlyArray<{ scale: number; alpha: number }> = [
+  { scale: 3.2, alpha: 0.05 }, // soft pool of light around a lit dot
+  { scale: 2.0, alpha: 0.08 },
+  { scale: 1.2, alpha: 0.12 }
+];
+
 // Projectile (fireball) FX defaults. A directed spell launches an orb from the
 // wrap centre along the spell's aim; an undirected spell detonates in-area.
 const ELEMENT_COLORS: Record<Element, number> = {
@@ -179,6 +199,8 @@ export class Brush {
   private _dirty: { grid: boolean; strokes: boolean; casts: boolean };
   layer: Container;
   grid: Graphics;
+  glowCast: Graphics;
+  glowInk: Graphics;
   castLinks: Graphics;
   castNodes: Graphics;
   links: Graphics;
@@ -222,11 +244,26 @@ export class Brush {
 
     this.layer = new Container();
     this.grid = new Graphics(); // persistent lattice lines + unlit dots
+    // Additive bloom, drawn under the crisp ink so each sharp line sits on its own
+    // halo. The layer renders between the (dimmed) floor and the actors, so this
+    // 'add' blend lights up the dark tiles beneath the lines and casting seals.
+    this.glowCast = new Graphics(); // soft light under the casting seals
+    this.glowInk = new Graphics(); // soft light under the pending composition
+    this.glowCast.blendMode = 'add';
+    this.glowInk.blendMode = 'add';
     this.castLinks = new Graphics(); // casting seals: rings + progress lines
     this.castNodes = new Graphics(); // casting seal dots
     this.links = new Graphics(); // pending composition's connecting lines
     this.litNodes = new Graphics(); // pending composition's visited dots, on top
-    this.layer.addChild(this.grid, this.castLinks, this.castNodes, this.links, this.litNodes);
+    this.layer.addChild(
+      this.grid,
+      this.glowCast,
+      this.glowInk,
+      this.castLinks,
+      this.castNodes,
+      this.links,
+      this.litNodes
+    );
 
     // Cast FX (fireballs, bursts, activation rings) live in this layer, whose origin
     // is kept pinned to the lattice anchor (the camera). Effects are drawn in that
@@ -756,14 +793,59 @@ export class Brush {
     }
   }
 
+  /**
+   * Stroke a set of polylines several times - widening and fading each pass - into
+   * an additive Graphics, building a soft glow that spills onto the dark floor. A
+   * single-node path lights nothing (a line needs two ends); closed rings repeat
+   * the first node. `alphaScale` fades the whole glow (e.g. a seal dissolving).
+   */
+  private glowPolylines(g: Graphics, paths: GridNode[][], color: number, close: boolean, alphaScale: number) {
+    if (alphaScale <= 0) return;
+    for (const step of LINK_GLOW_STEPS) {
+      let drew = false;
+      for (const path of paths) {
+        if (path.length < 2) continue;
+        const first = this.nodePx(path[0].c, path[0].r);
+        g.moveTo(first.x, first.y);
+        for (let i = 1; i < path.length; i += 1) {
+          const p = this.nodePx(path[i].c, path[i].r);
+          g.lineTo(p.x, p.y);
+        }
+        if (close) g.lineTo(first.x, first.y);
+        drew = true;
+      }
+      if (drew) {
+        g.stroke({ width: step.width, color, cap: 'round', join: 'round', alpha: step.alpha * alphaScale });
+      }
+    }
+  }
+
+  /** Soft additive halo discs under a set of lit nodes - a pool of light per dot. */
+  private glowNodes(g: Graphics, nodes: GridNode[], color: number, alphaScale: number) {
+    if (alphaScale <= 0 || !nodes.length) return;
+    for (const step of NODE_GLOW_STEPS) {
+      for (const n of nodes) {
+        const p = this.nodePx(n.c, n.r);
+        g.circle(p.x, p.y, NODE_RADIUS * step.scale);
+      }
+      g.fill({ color, alpha: step.alpha * alphaScale });
+    }
+  }
+
   /** Draw every committed shape plus the in-progress drag: links + lit nodes. */
   drawStrokes() {
     const link = this.links;
     const lit = this.litNodes;
+    const glow = this.glowInk;
     link.clear();
     lit.clear();
+    glow.clear();
 
     const paths = this.visited.length ? [...this.strokes, this.visited] : this.strokes;
+
+    // Bloom first, beneath the crisp ink: every link and lit node emits soft light.
+    this.glowPolylines(glow, paths, INK_COLOR, false, 1);
+    this.glowNodes(glow, paths.flat(), INK_COLOR, 1);
     // Live pointer position while dragging (null when idle/erasing). Stored in world
     // space, so project it back to the screen for drawing.
     const tip =
@@ -986,8 +1068,10 @@ export class Brush {
   drawCasts() {
     const link = this.castLinks;
     const lit = this.castNodes;
+    const glow = this.glowCast;
     link.clear();
     lit.clear();
+    glow.clear();
     if (!this.barrages.length) return;
 
     const polyline = (path: GridNode[], close: boolean, opts: StrokeInput) => {
@@ -1009,6 +1093,20 @@ export class Brush {
       // completed spell dissolves instead of vanishing in a single frame.
       const fade =
         b.fired >= N ? Math.max(0, 1 - Math.max(0, b.holdElapsed - CAST_HOLD_MS) / CAST_FADE_MS) : 1;
+
+      // Bloom under this seal (additive, beneath the crisp lines): the engine and
+      // the full ring glow faintly in amber; the bright progress line and the fired
+      // wrap nodes glow stronger in the element colour - light tracing the cast.
+      this.glowPolylines(glow, b.inner, INK_COLOR, false, 0.9 * fade);
+      this.glowPolylines(glow, [b.wrapNodes], INK_COLOR, true, 0.45 * fade);
+      this.glowNodes(glow, b.inner.flat(), INK_COLOR, 0.85 * fade);
+      this.glowNodes(glow, b.wrapNodes.slice(b.fired), INK_COLOR, 0.7 * fade); // pending: amber
+      if (b.fired > 0) {
+        const gpts: GridNode[] = [];
+        for (let i = 0; i <= b.fired; i += 1) gpts.push(b.wrapNodes[i % N]);
+        this.glowPolylines(glow, [gpts], b.color, false, 1.1 * fade);
+        this.glowNodes(glow, b.wrapNodes.slice(0, b.fired), b.color, fade); // fired: element colour
+      }
 
       // Engine: the sigil + signs, full ink.
       for (const path of b.inner) polyline(path, false, { ...ink, alpha: 0.95 * fade });
@@ -1043,6 +1141,7 @@ export class Brush {
     this.barrages = [];
     this.castLinks.clear();
     this.castNodes.clear();
+    this.glowCast.clear();
   }
 
   /**

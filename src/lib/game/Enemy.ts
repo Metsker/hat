@@ -15,6 +15,14 @@ export const ENEMY_TYPES: Record<EnemyKind, EnemyType> = {
 const HURT_FLASH_MS = 130;
 const KNOCKBACK_DECAY = 6; // 1/s exponential decay of knockback velocity
 
+// Enemies lurk darker than the witch. This is their *base* sprite tint, on top of
+// which the entities-container ambient (World AMBIENT_ACTORS) still multiplies - so
+// foes end up noticeably dimmer than the player and read as shapes in the dark
+// until the witch's carried light, a spell's glow, or the red hurt-flash catches
+// them. Lower toward 0x000000 for darker enemies, raise toward 0xffffff to match
+// the player's brightness.
+const ENEMY_TINT = 0x6a6a86; // ~42%, faint blue-violet to sit in the gloom
+
 let nextId = 1;
 
 /**
@@ -78,6 +86,7 @@ export class Enemy {
     this.sprite.anchor.set(0.5, 0.72); // origin near the feet
     this.sprite.scale.set(t.scale);
     this.sprite.animationSpeed = t.moveFps / 60;
+    this.sprite.tint = ENEMY_TINT; // sit in the gloom until lit (see ENEMY_TINT)
     this.sprite.play();
     this.sprite.position.set(x, y);
   }
@@ -110,7 +119,7 @@ export class Enemy {
     this.sprite.textures = this.anims.death;
     this.sprite.loop = false;
     this.sprite.animationSpeed = t.deathFps / 60;
-    this.sprite.tint = 0xffffff;
+    this.sprite.tint = ENEMY_TINT; // clear the hurt-flash back to the gloom tint
     this.sprite.onComplete = () => {
       this.dead = true;
     };
@@ -144,7 +153,7 @@ export class Enemy {
     if (this.vx) this.sprite.scale.x = Math.abs(this.sprite.scale.x) * (this.vx < 0 ? -1 : 1);
     if (this._hurtMs > 0) {
       this._hurtMs -= dtMS;
-      if (this._hurtMs <= 0) this.sprite.tint = 0xffffff;
+      if (this._hurtMs <= 0) this.sprite.tint = ENEMY_TINT; // flash over -> back to gloom
     }
   }
 
