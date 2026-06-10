@@ -4,12 +4,12 @@ import type { Point } from '../draw/index.js';
 
 /**
  * Per-kind tuning. Frames are 32x32 with the body in the middle; `radius` is
- * the world-px collision circle, `scale` the sprite blow-up (player is 48px).
+ * the world-px collision circle, `scale` the sprite blow-up (player is 96px).
  */
 export const ENEMY_TYPES: Record<EnemyKind, EnemyType> = {
-  skeleton1: { hp: 3, speed: 80, damage: 1, radius: 16, scale: 2.5, moveFps: 10, deathFps: 14 },
-  skeleton2: { hp: 9, speed: 55, damage: 2, radius: 20, scale: 3.1, moveFps: 8, deathFps: 14 },
-  vampire: { hp: 2, speed: 165, damage: 1, radius: 15, scale: 2.5, moveFps: 12, deathFps: 14 }
+  skeleton1: { hp: 3, speed: 160, damage: 1, radius: 32, scale: 5, moveFps: 10, deathFps: 14 },
+  skeleton2: { hp: 9, speed: 110, damage: 2, radius: 40, scale: 6.2, moveFps: 8, deathFps: 14 },
+  vampire: { hp: 2, speed: 330, damage: 1, radius: 30, scale: 5, moveFps: 12, deathFps: 14 }
 };
 
 const HURT_FLASH_MS = 130;

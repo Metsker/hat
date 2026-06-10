@@ -22,7 +22,7 @@ import type { Point } from '../draw/index.js';
  * sprites: player, enemies), overlay (gameplay zone/effect visuals above actors).
  */
 
-const MOVE_SPEED = 280; // world pixels per second
+const MOVE_SPEED = 560; // world pixels per second
 
 export class World {
   app: Application;

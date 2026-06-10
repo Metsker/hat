@@ -43,7 +43,7 @@
   let meta = $state<{ name: string; tileSize: number; scale: number }>({
     name: 'arena',
     tileSize: 16,
-    scale: 3,
+    scale: 6,
   });
   let width = $state(0);
   let height = $state(0);
@@ -65,7 +65,7 @@
       const res = await fetch('/__editor/level');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const level = (await res.json()) as Level;
-      meta = { name: level.name ?? 'arena', tileSize: level.tileSize ?? 16, scale: level.scale ?? 3 };
+      meta = { name: level.name ?? 'arena', tileSize: level.tileSize ?? 16, scale: level.scale ?? 6 };
       width = level.width;
       height = level.height;
       spawn = { ...level.spawn };

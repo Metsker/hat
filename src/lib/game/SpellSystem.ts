@@ -82,15 +82,15 @@ interface ZoneOpts {
 const NODE_SPARK_MS = 260;
 const AREA_BLAST_MS = 320;
 const AREA_BLAST_SCALE = 2.3;
-const BOLT_KNOCKBACK = 150;
-const BLAST_KNOCKBACK = 260;
+const BOLT_KNOCKBACK = 300;
+const BLAST_KNOCKBACK = 520;
 
 const SPLIT_FAN_DEG = 14; // angular gap between fanned bolts
-const SEEK_RANGE = 460; // px; how far a homing bolt looks for prey
+const SEEK_RANGE = 920; // px; how far a homing bolt looks for prey
 const SEEK_TURN = 0.16; // per-frame steering blend toward the target
 const ECHO_MAX = 3; // echo repeats cap, however many echo signs are stacked
 const ECHO_GAP_MS = 380;
-const ORBIT_RADIUS = 92; // px around the witch
+const ORBIT_RADIUS = 184; // px around the witch
 const ORBIT_SPEED = 2.6; // rad/s
 const ORBIT_HIT_COOLDOWN_MS = 450; // per-enemy re-hit window per mote
 
@@ -133,16 +133,20 @@ export class SpellSystem {
     this.fx.burst({ x: unit.at.x, y: unit.at.y, color: unit.color, radius: unit.radius * 0.7, durationMs: NODE_SPARK_MS });
   }
 
-  /** Hit points one unit deals: the drawn size (effectScale) is the power knob. */
+  /**
+   * Hit points one unit deals. The sigil's drawn size (effectScale) is the
+   * dominant power knob - bigger sigil, harder hit - with force (signs) a
+   * secondary contribution. effectScale spans ~0.85..3 (see config.effectSize).
+   */
   damageFor(ir: SpellIR, scale = 1): number {
     const effect = ir?.effectScale ?? 1;
     const force = ir?.force ?? 0;
-    return Math.max(1, Math.round((1.2 + (effect - 1) * 2.4 + force * 1.6) * scale));
+    return Math.max(1, Math.round((1 + (effect - 1) * 2.8 + force * 1.5) * scale));
   }
 
   /** Does a wall block this world point (for projectiles)? */
   hitsWall(x: number, y: number): boolean {
-    return this.world.tilemap?.isSolidCircle(x, y, 5) ?? false;
+    return this.world.tilemap?.isSolidCircle(x, y, 10) ?? false;
   }
 
   /** Spend spell damage on any breakable walls in a circle; debris-burst each break. */
@@ -373,7 +377,7 @@ export class SpellSystem {
           const now = this.enemies.elapsedMs;
           if ((nextHit.get(e.id) ?? 0) > now) return;
           nextHit.set(e.id, now + ORBIT_HIT_COOLDOWN_MS);
-          this.damageEnemy(e, damage, e.x - this.world.worldX, e.y - this.world.worldY, 180);
+          this.damageEnemy(e, damage, e.x - this.world.worldX, e.y - this.world.worldY, 360);
         });
         if (elapsed >= durationMs) {
           this.fx.release(halo);

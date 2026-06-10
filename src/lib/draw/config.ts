@@ -32,16 +32,19 @@ export const CONFIG = {
     // the sigil's grid-unit span (config.grid.referenceUnits).
     effectSize: {
       // 0..1+ multiplier; baseline effect size even for the smallest sigil.
-      baseScale: 1.28,
+      baseScale: 1.1,
 
-      // Multiplier added from the primary sigil's sizeNorm; bigger sigil, bigger effect.
-      sigilSizeInfluence: 2.1,
+      // Multiplier added from the primary sigil's sizeNorm; bigger sigil, bigger
+      // effect. This is the dominant power knob now that the wrap is purely
+      // visual - the spell's radius and damage both scale off effectScale, so a
+      // wide range here makes "draw it bigger to hit harder" clearly readable.
+      sigilSizeInfluence: 2.6,
 
       // 0..1+ multiplier; lower visual effect scale clamp.
-      minScale: 1,
+      minScale: 0.85,
 
       // 0..1+ multiplier; upper visual effect scale clamp.
-      maxScale: 2.35
+      maxScale: 3.0
     }
   }
 };

@@ -1,8 +1,8 @@
 import { AnimatedSprite } from 'pixi.js';
 import type { GameAssets } from './types.js';
 
-export const PLAYER_RADIUS = 14; // world px; collision circle around the feet
-export const PLAYER_SCALE = 3; // 16px source frames -> 48px on screen
+export const PLAYER_RADIUS = 28; // world px; collision circle around the feet
+export const PLAYER_SCALE = 6; // 16px source frames -> 96px on screen (one tile)
 
 const IDLE_FPS = 5;
 const BOB_HZ = 7; // walking wobble speed

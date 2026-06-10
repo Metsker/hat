@@ -30,10 +30,10 @@ import type { Enemy } from './Enemy.js';
 const WATER_SLOW_FACTOR = 0.45;
 const WATER_SLOW_MS = 2600;
 const WATER_POOL_TICK_DMG = 1;
-const WIND_KNOCKBACK = 720;
+const WIND_KNOCKBACK = 1440;
 const EARTH_WALL_MS = 7000;
 const LIGHT_ROOT_MS = 700;
-const LIGHT_BEAM_WIDTH = 26; // px; also the hit corridor half-width-ish
+const LIGHT_BEAM_WIDTH = 52; // px; also the hit corridor half-width-ish
 
 export function registerElementBehaviors(sys: SpellSystem) {
   const { world, enemies, fx } = sys;
@@ -48,7 +48,7 @@ export function registerElementBehaviors(sys: SpellSystem) {
             at: { x, y },
             radius: unit.radius * 1.7,
             damage: sys.damageFor(unit.ir, 0.6),
-            knockback: 180
+            knockback: 360
           });
         }
       });
@@ -111,7 +111,7 @@ export function registerElementBehaviors(sys: SpellSystem) {
         damage: sys.damageFor(unit.ir, 2),
         speed: unit.speed * 0.55,
         radius: unit.radius * 1.5,
-        knockback: 420
+        knockback: 840
       });
     } else {
       // The wrap petrifies node by node: this unit's node tile turns to stone.
@@ -133,7 +133,7 @@ export function registerElementBehaviors(sys: SpellSystem) {
   sys.register('light', (unit) => {
     if (unit.directed) {
       // Instant ray from the sigil along the aim, stopped by the first wall.
-      const step = 14;
+      const step = 28;
       let len = 0;
       let x = unit.origin.x;
       let y = unit.origin.y;
@@ -151,7 +151,7 @@ export function registerElementBehaviors(sys: SpellSystem) {
         enemies.queryCircle(px, py, LIGHT_BEAM_WIDTH, (e) => {
           if (hitIds.has(e.id)) return;
           hitIds.add(e.id);
-          sys.damageEnemy(e, damage, unit.aim.x, unit.aim.y, 120);
+          sys.damageEnemy(e, damage, unit.aim.x, unit.aim.y, 240);
           sys.applySlow(e, 0, LIGHT_ROOT_MS / 2); // a flash-blind stagger
         });
       }
