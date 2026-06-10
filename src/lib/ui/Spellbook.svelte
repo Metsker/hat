@@ -1,12 +1,24 @@
-<script>
+<script lang="ts">
   // The player's collection of learned glyphs. Opened to look a glyph up (its
   // node-graph shape, from the dictionary `nodePattern`s); undiscovered glyphs
   // show locked. Closed during casting - the player draws from memory
   // (CONTEXT.md). Discovery is gated by progression; the debug flag
   // (src/lib/debug.js) reveals everything.
   import { progression } from '../game/progression.svelte.js';
+  import type { Dictionary, Point } from '../draw/index.js';
 
-  let { dictionary = null } = $props();
+  // Anything matchable by shape: it just needs a corner polygon. (The draw core's
+  // DictionaryEntry, kept local since the barrel doesn't re-export it.)
+  type ShapeEntry = { nodePattern?: number[][] };
+
+  // A framed glyph card: its identity plus the fitted preview geometry.
+  type GlyphCard = { id: string; name: string; sub: string; strokes: Point[][]; nodes: Point[] };
+
+  interface Props {
+    dictionary?: Dictionary | null;
+  }
+
+  let { dictionary = null }: Props = $props();
 
   let open = $state(false);
 
@@ -15,7 +27,7 @@
   // so now that the detail strokes are stripped), so fitting keeps every card
   // consistently framed instead of off-centre or clipped.
   const PAD = 0.12;
-  function fitToBox(strokes) {
+  function fitToBox(strokes: Point[][]): Point[][] {
     const pts = strokes.flat();
     if (!pts.length) return strokes;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -34,9 +46,9 @@
     return strokes.map((st) => st.map((p) => ({ x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s })));
   }
 
-  function dedupePoints(points) {
-    const seen = new Set();
-    const out = [];
+  function dedupePoints(points: Point[]): Point[] {
+    const seen = new Set<string>();
+    const out: Point[] = [];
     for (const p of points) {
       const key = `${p.x.toFixed(3)},${p.y.toFixed(3)}`;
       if (seen.has(key)) continue;
@@ -49,7 +61,7 @@
   // A glyph preview: the shape as a polyline plus its snap nodes (corner dots)
   // drawn on top, mirroring the in-game lattice. Each glyph carries a
   // `nodePattern` - a corner polygon in grid coordinates.
-  function previewFor(entry) {
+  function previewFor(entry: ShapeEntry): { strokes: Point[][]; nodes: Point[] } {
     if (!Array.isArray(entry.nodePattern) || !entry.nodePattern.length) {
       return { strokes: [], nodes: [] };
     }
@@ -79,13 +91,13 @@
   );
 
   // One stroke (array of {x,y} in the 0..1 template box) -> an SVG path.
-  function pathData(stroke) {
+  function pathData(stroke: Point[]): string {
     if (!stroke.length) return '';
     return stroke.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(4)} ${p.y.toFixed(4)}`).join(' ');
   }
 </script>
 
-{#snippet grid(title, glyphs)}
+{#snippet grid(title: string, glyphs: GlyphCard[])}
   <section>
     <h3>{title} <span class="dim">({glyphs.length})</span></h3>
     <div class="cards">

@@ -1,4 +1,4 @@
-<script>
+<script lang="ts">
   // Standalone authoring tool for tile levels (the arena the game boots into).
   // Paint floor / wall / void onto the char grid, drop decor stamps from the
   // tileset palette, place the player spawn, and "Save to game" writes straight
@@ -10,11 +10,23 @@
   // game renders, pixel for pixel.
   import { onMount } from 'svelte';
   import { tileIndexFor, TILESET_COLS, TILESET_ROWS, TILE_SOURCE_PX } from '../lib/game/tileArt.js';
+  import type { Decor, Level } from '../lib/game/types.js';
+  import type { Point } from '../lib/draw/index.js';
+
+  type ToolId = 'floor' | 'wall' | 'void' | 'spawn' | 'decor' | 'eraseDecor';
+  type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+  interface Tool {
+    id: ToolId;
+    label: string;
+    key: string;
+    hint: string;
+  }
 
   const CELL = 20; // editor px per level tile
   const PALETTE_CELL = 26; // editor px per tileset cell in the palette
 
-  const TOOLS = [
+  const TOOLS: Tool[] = [
     { id: 'floor', label: 'Floor', key: '1', hint: 'walkable ground' },
     { id: 'wall', label: 'Wall', key: '2', hint: 'solid; art picks face/top automatically' },
     { id: 'void', label: 'Void', key: '3', hint: 'outside the level; solid + invisible' },
@@ -24,31 +36,35 @@
   ];
 
   let loading = $state(true);
-  let error = $state(null);
+  let error = $state<string | null>(null);
   let dirty = $state(false);
-  let saveState = $state('idle'); // idle | saving | saved | error
+  let saveState = $state<SaveState>('idle');
 
-  let meta = $state({ name: 'arena', tileSize: 16, scale: 3 });
+  let meta = $state<{ name: string; tileSize: number; scale: number }>({
+    name: 'arena',
+    tileSize: 16,
+    scale: 3,
+  });
   let width = $state(0);
   let height = $state(0);
-  let spawn = $state({ x: 1, y: 1 });
-  let decor = $state([]);
-  let grid = []; // array of char arrays - mutated in place, redrawn explicitly
+  let spawn = $state<Point>({ x: 1, y: 1 });
+  let decor = $state<Decor[]>([]);
+  let grid: string[][] = []; // array of char arrays - mutated in place, redrawn explicitly
 
-  let tool = $state('floor');
+  let tool = $state<ToolId>('floor');
   let decorTile = $state(91); // wall torch by default
 
-  let mapCanvas;
-  let paletteCanvas;
-  let tilesetImg = null;
+  let mapCanvas: HTMLCanvasElement | undefined = $state();
+  let paletteCanvas: HTMLCanvasElement | undefined = $state();
+  let tilesetImg: HTMLImageElement | null = null;
   let painting = false;
-  let paintChar = null;
+  let paintChar: string | null = null;
 
   onMount(async () => {
     try {
       const res = await fetch('/__editor/level');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const level = await res.json();
+      const level = (await res.json()) as Level;
       meta = { name: level.name ?? 'arena', tileSize: level.tileSize ?? 16, scale: level.scale ?? 3 };
       width = level.width;
       height = level.height;
@@ -61,7 +77,7 @@
       await tilesetImg.decode();
     } catch (e) {
       error =
-        `Could not load the level (${e?.message ?? e}). ` +
+        `Could not load the level (${e instanceof Error ? e.message : e}). ` +
         `Run the dev server with \`npm run dev\` and open /map-editor.html.`;
     } finally {
       loading = false;
@@ -79,7 +95,14 @@
 
   // --- canvas rendering ----------------------------------------------------
 
-  function drawTile(ctx, index, dx, dy, size) {
+  function drawTile(
+    ctx: CanvasRenderingContext2D,
+    index: number,
+    dx: number,
+    dy: number,
+    size: number,
+  ) {
+    if (!tilesetImg) return;
     const sx = (index % TILESET_COLS) * TILE_SOURCE_PX;
     const sy = Math.floor(index / TILESET_COLS) * TILE_SOURCE_PX;
     ctx.drawImage(tilesetImg, sx, sy, TILE_SOURCE_PX, TILE_SOURCE_PX, dx, dy, size, size);
@@ -88,6 +111,7 @@
   function redraw() {
     if (!mapCanvas || !tilesetImg) return;
     const ctx = mapCanvas.getContext('2d');
+    if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#0c0a14';
     ctx.fillRect(0, 0, mapCanvas.width, mapCanvas.height);
@@ -129,6 +153,7 @@
   function drawPalette() {
     if (!paletteCanvas || !tilesetImg) return;
     const ctx = paletteCanvas.getContext('2d');
+    if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#0c0a14';
     ctx.fillRect(0, 0, paletteCanvas.width, paletteCanvas.height);
@@ -146,7 +171,8 @@
 
   // --- painting --------------------------------------------------------------
 
-  function cellFromEvent(e) {
+  function cellFromEvent(e: PointerEvent): Point | null {
+    if (!mapCanvas) return null;
     const rect = mapCanvas.getBoundingClientRect();
     const x = Math.floor((e.clientX - rect.left) / CELL);
     const y = Math.floor((e.clientY - rect.top) / CELL);
@@ -154,7 +180,7 @@
     return { x, y };
   }
 
-  function applyTool(x, y, char) {
+  function applyTool(x: number, y: number, char: string | null) {
     if (char) {
       if (grid[y][x] === char) return;
       grid[y][x] = char;
@@ -172,11 +198,11 @@
     redraw();
   }
 
-  function charForTool(t) {
+  function charForTool(t: ToolId): string | null {
     return t === 'floor' ? '.' : t === 'wall' ? '#' : t === 'void' ? ' ' : null;
   }
 
-  function onPointerDown(e) {
+  function onPointerDown(e: PointerEvent) {
     const cell = cellFromEvent(e);
     if (!cell) return;
     painting = true;
@@ -185,13 +211,14 @@
     applyTool(cell.x, cell.y, paintChar);
   }
 
-  function onPointerMove(e) {
+  function onPointerMove(e: PointerEvent) {
     if (!painting) return;
     const cell = cellFromEvent(e);
     if (cell) applyTool(cell.x, cell.y, paintChar);
   }
 
-  function onPaletteClick(e) {
+  function onPaletteClick(e: MouseEvent) {
+    if (!paletteCanvas) return;
     const rect = paletteCanvas.getBoundingClientRect();
     const c = Math.floor((e.clientX - rect.left) / PALETTE_CELL);
     const r = Math.floor((e.clientY - rect.top) / PALETTE_CELL);
@@ -201,7 +228,7 @@
     drawPalette();
   }
 
-  function onKey(e) {
+  function onKey(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement) return;
     const hit = TOOLS.find((t) => t.key === e.key);
     if (hit) tool = hit.id;
@@ -209,12 +236,12 @@
 
   // --- resize ---------------------------------------------------------------
 
-  function resizeGrid(newW, newH) {
+  function resizeGrid(newW: number, newH: number) {
     newW = Math.max(4, Math.min(200, Math.round(newW || 0)));
     newH = Math.max(4, Math.min(200, Math.round(newH || 0)));
-    const next = [];
+    const next: string[][] = [];
     for (let y = 0; y < newH; y += 1) {
-      const row = [];
+      const row: string[] = [];
       for (let x = 0; x < newW; x += 1) row.push(grid[y]?.[x] ?? ' ');
       next.push(row);
     }
@@ -229,7 +256,7 @@
 
   // --- persistence ------------------------------------------------------------
 
-  function payload() {
+  function payload(): Level {
     return {
       name: meta.name,
       tileSize: meta.tileSize,
@@ -251,14 +278,14 @@
         body: JSON.stringify(payload()),
       });
       if (!res.ok) {
-        const info = await res.json().catch(() => ({}));
+        const info = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(info.error ?? `HTTP ${res.status}`);
       }
       dirty = false;
       saveState = 'saved';
     } catch (e) {
       saveState = 'error';
-      error = `Save failed: ${e?.message ?? e}`;
+      error = `Save failed: ${e instanceof Error ? e.message : e}`;
     }
   }
 

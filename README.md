@@ -14,6 +14,8 @@ and **draw them correctly** - the upgrades are knowledge and ink capacity, not i
   (WebGL/WebGPU, Canvas fallback).
 - **Svelte 5** - the UI chrome: HUD, spellbook, menus, dev diagnostics.
 - **Vite** - dev server + build.
+- **TypeScript** (strict) - the whole `src/` tree (`.ts` + `.svelte` with
+  `lang="ts"`); type-check with `npm run check`. See [CLAUDE.md](./CLAUDE.md).
 - **Drawing core** - the recognition pipeline (`src/lib/draw`), ported from
   [ytnrvdf/wha-spell-simulator](https://github.com/ytnrvdf/wha-spell-simulator).
 
@@ -24,7 +26,8 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build
 npm run preview
-npm test         # node --test, exercises src/lib/draw (no browser needed)
+npm run check    # type-check everything (svelte-check, strict)
+npm test         # node --test via tsx, exercises src/lib/draw (no browser needed)
 ```
 
 Requires Node 18+ (developed on Node 25).
@@ -44,16 +47,16 @@ the port notes.
 ## Project layout
 
 ```
-src/
-  main.js              # Svelte mount() entry
+src/                   # all TypeScript (.ts / .svelte lang="ts")
+  main.ts              # Svelte mount() entry
   App.svelte           # UI shell; owns the PixiJS Application lifecycle
   app.css
   lib/
-    game/              # PixiJS world (no Svelte) - createApp, World, Brush
-    draw/              # engine-agnostic recognition core (ported, no Pixi/Svelte)
-      input/  parser/  compiler/  dictionary/
+    game/              # PixiJS world (no Svelte) - createApp, World, Brush; types.ts
+    draw/              # engine-agnostic recognition core (ported, no Pixi/Svelte); types.ts
+      grid/  parser/  compiler/  dictionary/  utils/
     ui/                # Svelte components: Hud, Spellbook, DiagnosticsPanel
-tests/                 # node:test unit tests for the draw core
+tests/                 # node:test unit tests for the draw core (run via tsx)
 assets/                # raw pixel-art packs (source of truth; not yet wired)
 docs/                  # architecture + ADRs
 ```

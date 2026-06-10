@@ -1,21 +1,30 @@
-<script>
+<script lang="ts">
   // Dev-only overlay (rendered only when import.meta.env.DEV). Ported in spirit
   // from the simulator's diagnostics: shows live FPS plus the latest GlyphAST /
   // SpellIR so you can see the recognition pipeline working as you draw.
-  let { app = null, lastSpell = null } = $props();
+  import type { Application } from 'pixi.js';
+  import type { SpellResult } from '../game/types.js';
+
+  interface Props {
+    app?: Application | null;
+    lastSpell?: SpellResult | null;
+  }
+
+  let { app = null, lastSpell = null }: Props = $props();
 
   let fps = $state(0);
   let open = $state(true);
 
   $effect(() => {
-    if (!app) return;
+    const a = app;
+    if (!a) return;
     const id = setInterval(() => {
-      fps = Math.round(app.ticker.FPS);
+      fps = Math.round(a.ticker.FPS);
     }, 250);
     return () => clearInterval(id);
   });
 
-  const pretty = (o) => (o ? JSON.stringify(o, null, 2) : '-');
+  const pretty = (o: unknown): string => (o ? JSON.stringify(o, null, 2) : '-');
 </script>
 
 <aside class="diag" class:collapsed={!open}>

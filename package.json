@@ -8,11 +8,15 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --import tsx --test tests/*.test.js"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "svelte": "^5.19.0",
+    "svelte-check": "^4.6.0",
+    "tsx": "^4.22.4",
+    "typescript": "^6.0.3",
     "vite": "^6.0.7"
   },
   "dependencies": {

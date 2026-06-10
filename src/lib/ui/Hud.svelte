@@ -1,4 +1,4 @@
-<script>
+<script lang="ts">
   // Survival HUD: hearts, run timer, kill count. Reads the shared gameState
   // rune store that the game systems (Enemies, SpellSystem, Player) write.
   import { gameState } from '../game/gameState.svelte.js';

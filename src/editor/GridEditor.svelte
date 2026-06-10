@@ -1,10 +1,19 @@
-<script>
+<script lang="ts">
   // The shape-drawing surface: a fixed node lattice mirroring the game's
   // casting grid. Click a node to append it to the path; drag across nodes to
   // lay several quickly; click the start node (once the path has >= 3 nodes) to
   // close the loop. Pointer coordinates snap to the nearest node exactly like
   // the game's snapToGrid. It owns no glyph state - it renders the path the
   // parent hands it and reports every node the pointer visits back up.
+  import type { GridNode } from '../lib/draw/index.js';
+
+  interface Props {
+    nodes?: GridNode[];
+    closed?: boolean;
+    cols?: number;
+    rows?: number;
+    onVisit?: (c: number, r: number) => void;
+  }
 
   let {
     nodes = [],
@@ -12,7 +21,7 @@
     cols = 9,
     rows = 9,
     onVisit = () => {},
-  } = $props();
+  }: Props = $props();
 
   const VB_MIN = -0.6; // half-cell padding so edge dots aren't clipped
   const spanC = $derived(cols - 1 + 1.2);
@@ -20,10 +29,10 @@
   const viewBox = $derived(`${VB_MIN} ${VB_MIN} ${spanC} ${spanR}`);
 
   let drawing = $state(false);
-  let svgEl;
+  let svgEl: SVGSVGElement | undefined = $state();
 
   const gridNodes = $derived.by(() => {
-    const out = [];
+    const out: GridNode[] = [];
     for (let r = 0; r < rows; r += 1) {
       for (let c = 0; c < cols; c += 1) {
         out.push({ c, r });
@@ -46,7 +55,7 @@
   const rowIndices = $derived(Array.from({ length: rows }, (_, i) => i));
   const colIndices = $derived(Array.from({ length: cols }, (_, i) => i));
 
-  function nodeFromEvent(e) {
+  function nodeFromEvent(e: PointerEvent): GridNode | null {
     if (!svgEl) return null;
     const rect = svgEl.getBoundingClientRect();
     const c = Math.round(VB_MIN + ((e.clientX - rect.left) / rect.width) * spanC);
@@ -55,14 +64,14 @@
     return { c, r };
   }
 
-  function down(e) {
+  function down(e: PointerEvent) {
     const n = nodeFromEvent(e);
     if (!n) return;
     drawing = true;
     onVisit(n.c, n.r);
   }
 
-  function move(e) {
+  function move(e: PointerEvent) {
     if (!drawing) return;
     const n = nodeFromEvent(e);
     if (n) onVisit(n.c, n.r);

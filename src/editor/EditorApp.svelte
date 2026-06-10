@@ -1,4 +1,4 @@
-<script>
+<script lang="ts">
   // Standalone authoring tool for the casting dictionary. Pick a sigil or sign,
   // redraw its node-graph shape on the grid, tune its semantic deltas, and watch
   // the recognizer's collision check live (every glyph must stay >= 2 edges from
@@ -13,11 +13,61 @@
     analyzeGlyph,
     parseValue,
   } from './dictionaryTools.js';
+  import type { GlyphKind, GlyphPath, SemanticValue } from './dictionaryTools.js';
+  import type { Dictionary } from '../lib/draw/index.js';
+  import type { SigilSemantic, SignSemantic } from '../lib/draw/types.js';
+
+  // The editor works on an open, free-text copy of each entry: `element` is a
+  // bare string and `semantic` an open key/value bag while authoring (the user
+  // adds arbitrary fields and types an element name), only narrowed to the
+  // dictionary's closed types when saved. The loaded JSON entries are a subset
+  // of these, so the typed fetch flows straight in. A value is a scalar from
+  // parseValue, or the nested numeric `mods` object some signs carry.
+  type SemanticEntryValue = SemanticValue | Record<string, number>;
+  type SemanticBag = Record<string, SemanticEntryValue>;
+
+  // Copy a loaded entry's semantic block into the open editor bag, dropping any
+  // absent (undefined) optional fields so the bag holds only present values.
+  function toBag(semantic: SigilSemantic | SignSemantic): SemanticBag {
+    const out: SemanticBag = {};
+    for (const [k, v] of Object.entries(semantic)) {
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+
+  interface EditorSigil {
+    id: string;
+    displayName: string;
+    element: string;
+    nodePattern: number[][];
+    semantic: SemanticBag;
+  }
+
+  interface EditorSign {
+    id: string;
+    displayName: string;
+    nodePattern: number[][];
+    semantic: SemanticBag;
+  }
+
+  type EditorGlyph = EditorSigil | EditorSign;
+  type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+  // The list snippet renders either category, so it reads the union's shape:
+  // `element` is sigil-only (absent on signs), the rest are shared.
+  type GlyphListItem = {
+    id: string;
+    displayName: string;
+    element?: string;
+    nodePattern: number[][];
+    semantic: SemanticBag;
+  };
 
   const COLS = 9;
   const ROWS = 9;
   const ELEMENTS = ['fire', 'water', 'wind', 'earth', 'light'];
-  const SUGGESTED = {
+  const SUGGESTED: Record<GlyphKind, string[]> = {
     sigil: ['force', 'focus', 'spread', 'range', 'lifetimeBias'],
     sign: [
       'manifestation',
@@ -33,39 +83,57 @@
   };
 
   let loading = $state(true);
-  let error = $state(null);
-  let sigils = $state([]);
-  let signs = $state([]);
+  let error = $state<string | null>(null);
+  let sigils = $state<EditorSigil[]>([]);
+  let signs = $state<EditorSign[]>([]);
 
   // Selection is tracked by (kind, index) rather than an object reference, so we
   // never compare $state proxies with `===` (which Svelte warns about). `selected`
   // is derived but still the live array element, so editing it mutates the doc.
-  let selKind = $state(null); // 'sigil' | 'sign'
+  let selKind = $state<GlyphKind | null>(null);
   let selIndex = $state(-1);
-  let editPath = $state({ nodes: [], closed: false });
+  let editPath = $state<GlyphPath>({ nodes: [], closed: false });
 
   let dirty = $state(false);
-  let saveState = $state('idle'); // idle | saving | saved | error
+  let saveState = $state<SaveState>('idle');
   let newKey = $state('');
   let newVal = $state('');
 
-  const allGlyphs = $derived([...sigils, ...signs]);
+  const allGlyphs = $derived<EditorGlyph[]>([...sigils, ...signs]);
   const selectedKind = $derived(selKind);
-  const selected = $derived.by(() => {
+  const selected = $derived.by<EditorGlyph | null>(() => {
     const list = selKind === 'sigil' ? sigils : selKind === 'sign' ? signs : null;
     return list ? (list[selIndex] ?? null) : null;
   });
+  // The selection as a sigil when it is one - lets the element field read its
+  // sigil-only `element` without re-narrowing the union in the markup. The cast
+  // is guarded by the `selectedKind === 'sigil'` runtime check (sigils live only
+  // in the `sigils` array), which TS can't infer across two separate deriveds.
+  const selectedSigil = $derived<EditorSigil | null>(
+    selectedKind === 'sigil' && selected ? (selected as EditorSigil) : null,
+  );
 
   onMount(async () => {
     try {
       const res = await fetch('/__editor/dictionary');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      sigils = data.sigils ?? [];
-      signs = data.signs ?? [];
+      const data = (await res.json()) as Dictionary;
+      sigils = (data.sigils ?? []).map((s) => ({
+        id: s.id,
+        displayName: s.displayName,
+        element: s.element ?? '',
+        nodePattern: s.nodePattern ?? [],
+        semantic: toBag(s.semantic),
+      }));
+      signs = (data.signs ?? []).map((s) => ({
+        id: s.id,
+        displayName: s.displayName,
+        nodePattern: s.nodePattern ?? [],
+        semantic: toBag(s.semantic),
+      }));
     } catch (e) {
       error =
-        `Could not load the dictionary (${e?.message ?? e}). ` +
+        `Could not load the dictionary (${e instanceof Error ? e.message : e}). ` +
         `Run the dev server with \`npm run dev\` and open /editor.html.`;
     } finally {
       loading = false;
@@ -78,7 +146,7 @@
   }
 
   // --- selection ---------------------------------------------------------
-  function centerPath(path) {
+  function centerPath(path: GlyphPath): GlyphPath {
     if (!path.nodes.length) return path;
     let minC = Infinity;
     let minR = Infinity;
@@ -95,7 +163,7 @@
     return { nodes: path.nodes.map((n) => ({ c: n.c + dc, r: n.r + dr })), closed: path.closed };
   }
 
-  function select(kind, index) {
+  function select(kind: GlyphKind, index: number) {
     selKind = kind;
     selIndex = index;
     const entry = (kind === 'sigil' ? sigils : signs)[index];
@@ -111,7 +179,7 @@
     markDirty();
   }
 
-  function onVisit(c, r) {
+  function onVisit(c: number, r: number) {
     if (!selected || editPath.closed) return;
     const nodes = editPath.nodes;
     const last = nodes[nodes.length - 1];
@@ -151,23 +219,28 @@
   }
 
   // --- metadata ----------------------------------------------------------
-  function setField(key, value) {
+  function setField(key: 'id' | 'displayName' | 'element', value: string) {
     if (!selected) return;
-    selected[key] = value;
+    if (key === 'element') {
+      // `element` exists only on sigils; the markup gates this branch to them.
+      if (selectedSigil) selectedSigil.element = value;
+    } else {
+      selected[key] = value;
+    }
     markDirty();
   }
 
-  function setSemantic(key, rawValue) {
+  function setSemantic(key: string, rawValue: unknown) {
     if (!selected) return;
     selected.semantic = { ...(selected.semantic ?? {}), [key]: parseValue(rawValue) };
     markDirty();
   }
 
-  function renameSemantic(oldKey, rawKey) {
+  function renameSemantic(oldKey: string, rawKey: string) {
     if (!selected) return;
     const next = String(rawKey).trim();
     if (!next || next === oldKey) return;
-    const out = {};
+    const out: SemanticBag = {};
     for (const [k, v] of Object.entries(selected.semantic ?? {})) {
       out[k === oldKey ? next : k] = v;
     }
@@ -175,7 +248,7 @@
     markDirty();
   }
 
-  function removeSemantic(key) {
+  function removeSemantic(key: string) {
     if (!selected) return;
     const { [key]: _drop, ...rest } = selected.semantic ?? {};
     selected.semantic = rest;
@@ -190,13 +263,13 @@
     newVal = '';
   }
 
-  function addSuggested(key) {
+  function addSuggested(key: string) {
     const def = key === 'manifestation' ? 'projectile' : key === 'directionMode' ? 'none' : 0;
     setSemantic(key, def);
   }
 
   // --- add / remove glyphs ----------------------------------------------
-  function uniqueId(base) {
+  function uniqueId(base: string): string {
     const ids = new Set(allGlyphs.map((g) => g.id));
     if (!ids.has(base)) return base;
     let i = 2;
@@ -205,7 +278,7 @@
   }
 
   function addSigil() {
-    const entry = {
+    const entry: EditorSigil = {
       id: uniqueId('new-sigil'),
       displayName: 'New Sigil',
       element: '',
@@ -218,7 +291,7 @@
   }
 
   function addSign() {
-    const entry = {
+    const entry: EditorSign = {
       id: uniqueId('new-sign'),
       displayName: 'New Sign',
       nodePattern: [],
@@ -240,15 +313,31 @@
   }
 
   // --- persistence -------------------------------------------------------
-  function clean(entry, kind) {
-    const out = { id: entry.id, displayName: entry.displayName };
-    if (kind === 'sigil') out.element = entry.element ?? '';
-    out.nodePattern = (entry.nodePattern ?? []).map(([c, r]) => [c, r]);
-    out.semantic = { ...(entry.semantic ?? {}) };
+  interface CleanedGlyph {
+    id: string;
+    displayName: string;
+    element?: string;
+    nodePattern: number[][];
+    semantic: SemanticBag;
+  }
+
+  interface DictionaryPayload {
+    sigils: CleanedGlyph[];
+    signs: CleanedGlyph[];
+  }
+
+  function clean(entry: EditorGlyph, kind: GlyphKind): CleanedGlyph {
+    const out: CleanedGlyph = {
+      id: entry.id,
+      displayName: entry.displayName,
+      nodePattern: (entry.nodePattern ?? []).map(([c, r]) => [c, r]),
+      semantic: { ...(entry.semantic ?? {}) },
+    };
+    if (kind === 'sigil') out.element = (entry as EditorSigil).element ?? '';
     return out;
   }
 
-  function payload() {
+  function payload(): DictionaryPayload {
     return {
       sigils: sigils.map((e) => clean(e, 'sigil')),
       signs: signs.map((e) => clean(e, 'sign')),
@@ -264,18 +353,18 @@
         body: JSON.stringify(payload()),
       });
       if (!res.ok) {
-        const info = await res.json().catch(() => ({}));
+        const info = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(info.error ?? `HTTP ${res.status}`);
       }
       dirty = false;
       saveState = 'saved';
     } catch (e) {
       saveState = 'error';
-      error = `Save failed: ${e?.message ?? e}`;
+      error = `Save failed: ${e instanceof Error ? e.message : e}`;
     }
   }
 
-  function download(name, data) {
+  function download(name: string, data: unknown) {
     const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement('a'), { href: url, download: name });
@@ -288,7 +377,12 @@
   }
 
   // --- derived previews / analysis --------------------------------------
-  function miniPreview(nodePattern) {
+  interface MiniPreview {
+    d: string;
+    nodes: { x: number; y: number }[];
+  }
+
+  function miniPreview(nodePattern: number[][] | undefined): MiniPreview {
     if (!Array.isArray(nodePattern) || nodePattern.length < 2) return { d: '', nodes: [] };
     const pts = nodePattern.map(([c, r]) => ({ x: c, y: r }));
     let minX = Infinity;
@@ -310,8 +404,8 @@
     const oy = PAD + (span - h * s) / 2;
     const fit = pts.map((p) => ({ x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s }));
     const d = fit.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(3)} ${p.y.toFixed(3)}`).join(' ');
-    const seen = new Set();
-    const dots = [];
+    const seen = new Set<string>();
+    const dots: { x: number; y: number }[] = [];
     for (const p of fit) {
       const k = `${p.x.toFixed(2)},${p.y.toFixed(2)}`;
       if (seen.has(k)) continue;
@@ -324,7 +418,9 @@
   const pattern = $derived(selected?.nodePattern ?? []);
   const edgeSet = $derived(edgeSetOf(pattern));
   const analysis = $derived(
-    selected ? analyzeGlyph(pattern, selectedKind, sigils, signs, selected.id) : null,
+    selected && selectedKind
+      ? analyzeGlyph(pattern, selectedKind, sigils, signs, selected.id)
+      : null,
   );
   const shapeValid = $derived(pattern.length >= 2);
 
@@ -337,7 +433,7 @@
 
   const semanticEntries = $derived(Object.entries(selected?.semantic ?? {}));
   const missingSuggested = $derived.by(() => {
-    if (!selected) return [];
+    if (!selected || !selectedKind) return [];
     const have = new Set(Object.keys(selected.semantic ?? {}));
     return (SUGGESTED[selectedKind] ?? []).filter((k) => !have.has(k));
   });
@@ -375,7 +471,7 @@
     <div class="body">
       <!-- LEFT: glyph lists -->
       <nav class="list">
-        {#snippet group(title, glyphs, kind)}
+        {#snippet group(title: string, glyphs: GlyphListItem[], kind: GlyphKind)}
           <div class="section">
             <div class="section-head">
               <h3>{title} <span class="muted">({glyphs.length})</span></h3>
@@ -466,7 +562,7 @@
               <span>element</span>
               <input
                 list="elements"
-                value={selected.element ?? ''}
+                value={selectedSigil?.element ?? ''}
                 oninput={(e) => setField('element', e.currentTarget.value)}
               />
               <datalist id="elements">
@@ -521,7 +617,7 @@
               <div class="row">
                 <span class="muted">nearest glyph</span>
                 <span>
-                  {#if analysis.nearest}
+                  {#if analysis?.nearest}
                     {analysis.nearest.id} · {analysis.nearest.dist} edge{analysis.nearest.dist === 1
                       ? ''
                       : 's'}
@@ -530,7 +626,7 @@
                   {/if}
                 </span>
               </div>
-              {#if analysis.issues.length}
+              {#if analysis?.issues.length}
                 <p class="warn">
                   Recognizer collision:
                   {#each analysis.issues as it, i}

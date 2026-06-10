@@ -1,14 +1,18 @@
-<script>
+<script lang="ts">
   // Shown when the witch falls. Offers a fresh run without reloading the page.
   import { gameState } from '../game/gameState.svelte.js';
 
-  let { onRestart } = $props();
+  interface Props {
+    onRestart?: () => void;
+  }
+
+  let { onRestart }: Props = $props();
 
   const mmss = $derived(
     `${String(Math.floor(gameState.seconds / 60)).padStart(2, '0')}:${String(gameState.seconds % 60).padStart(2, '0')}`
   );
 
-  function onKey(e) {
+  function onKey(e: KeyboardEvent) {
     if (gameState.gameOver && (e.key === 'r' || e.key === 'R')) onRestart?.();
   }
 </script>

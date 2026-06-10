@@ -28,23 +28,26 @@ node paths (one per drawn shape)
        -> SpellIR
 ```
 
-- **grid/** - `lattice.js`: infinite-grid snapping (`snapTrace` -> `{c,r}[]`),
+- **types.ts** - the domain types that flow through the pipeline (`GlyphAST`,
+  `SpellIR`, `Dictionary`, `SigilEntry`/`SignEntry`, `Element`, `GridNode`,
+  `Trace`, ...). The single source of truth; the game layer imports these.
+- **grid/** - `lattice.ts`: infinite-grid snapping (`snapTrace` -> `{c,r}[]`),
   pixel<->node helpers, `gridBounds`.
-- **parser/** - `shapeNormalizer.js` (collapse to corners, translate + GCD-divide
-  -> scale-invariant `normalizedEdgeSet`), `patternRecognizer.js` (`matchShape`:
-  exact edge-set match), `composition.js` (`analyzeComposition`: find the wrap,
-  enforce no-overlap), `patternClassifier.js` (`classifyPattern`: synthesize the
-  GlyphAST), `glyphWarnings.js` (warning strings).
-- **compiler/** - `spellBuilder.js` + `semanticRules.js` + `spellDirection.js` +
-  `spellQuality.js` -> `SpellIR` (validity, active/prepared, element,
+- **parser/** - `shapeNormalizer.ts` (collapse to corners, translate + GCD-divide
+  -> scale-invariant `normalizedEdgeSet`), `patternRecognizer.ts` (`matchShape`:
+  exact edge-set match), `composition.ts` (`analyzeComposition`: find the wrap,
+  enforce no-overlap), `patternClassifier.ts` (`classifyPattern`: synthesize the
+  GlyphAST), `glyphWarnings.ts` (warning strings).
+- **compiler/** - `spellBuilder.ts` + `semanticRules.ts` + `spellDirection.ts` +
+  `spellQuality.ts` -> `SpellIR` (validity, active/prepared, element,
   manifestations, direction, force/spread/focus/range/duration, quality, effectScale).
 - **dictionary/** - `sigils.json`, `signs.json` (each a `nodePattern` corner
   polygon + `semantic`), `dictionaryLoader` (browser `fetch`; tests read the JSON
   via `fs`).
-- **config.js** - `grid` (spacing, snap radius, power reference), `compiler`
+- **config.ts** - `grid` (spacing, snap radius, power reference), `compiler`
   (confidence/instability), `renderer.effectSize` (size -> power).
 
-The PixiJS side (`src/lib/game/Brush.js`) renders the grid, snaps pointer input
+The PixiJS side (`src/lib/game/Brush.ts`) renders the grid, snaps pointer input
 to nodes, accumulates shapes, and runs `classifyPattern` + `compileSpell` after
 each stroke - firing a cast pulse when a wrap seals a valid glyph.
 
@@ -66,7 +69,7 @@ summed key-wise into `ir.mods` - `split` (M; extra fanned bolts), `pierce` (T;
 bolts punch through), `echo` (staircase; the unit replays), `seek` (hook; bolts
 home onto the nearest enemy), `orbit` (plus; units become motes circling the
 caster). A new sign authored in the editor with a fresh `mods` key reaches the
-game's effect behaviors (src/lib/game/spellBehaviors.js) without compiler
+game's effect behaviors (src/lib/game/spellBehaviors.ts) without compiler
 changes. Signs stack onto any sigil; sigils never combine with each other.
 
 Each `nodePattern` is a minimal corner polygon in grid coordinates `[[c,r], ...]`.

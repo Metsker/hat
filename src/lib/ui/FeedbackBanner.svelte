@@ -1,12 +1,27 @@
-<script>
+<script lang="ts">
   // Player-facing recognition feedback. Translates the live GlyphAST + SpellIR
   // (emitted by Brush after each stroke) into plain language: is there a ring?
   // is the sigil recognized? is it ready to cast? and if not, why - including a
   // "looks like X (55%)" best-guess hint so the player knows how close they are.
-  let { spell = null } = $props();
+  import type { GlyphAST } from '../draw/index.js';
+  import type { SpellResult } from '../game/types.js';
 
-  let flash = $state(null); // { element } shown briefly on a successful cast
-  let flashTimer = null;
+  // The compiler stamps unknowns as { candidateId, radiusNorm } today; the
+  // best-guess hint is read defensively for a future richer unknown shape.
+  type BestGuess = { id: string; confidence: number };
+  type UnknownGuess = GlyphAST['unknowns'][number] & { bestGuess?: BestGuess };
+
+  // What derive() returns: the banner's tone + the two lines of copy.
+  type Feedback = { tone: 'idle' | 'good' | 'warn' | 'cast'; title: string; detail: string };
+
+  interface Props {
+    spell?: SpellResult | null;
+  }
+
+  let { spell = null }: Props = $props();
+
+  let flash = $state<{ element: string } | null>(null); // shown briefly on a successful cast
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
   $effect(() => {
     // Re-runs on every spell change; only (re)arm the flash on a fresh cast.
@@ -21,23 +36,26 @@
 
   $effect(() => () => clearTimeout(flashTimer)); // clear the timer on unmount
 
-  function pretty(s) {
+  function pretty(s: string | null | undefined): string {
     if (!s) return '';
     return String(s)
       .split('-')
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' ');
   }
-  const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
+  const pct = (x: number | undefined): string => `${Math.round((x ?? 0) * 100)}%`;
 
-  function bestGuess(ast) {
-    const guesses = (ast?.unknowns ?? []).map((u) => u.bestGuess).filter(Boolean);
+  function bestGuess(ast: GlyphAST | null | undefined): BestGuess | null {
+    const unknowns = (ast?.unknowns ?? []) as UnknownGuess[];
+    const guesses = unknowns.map((u) => u.bestGuess).filter((g): g is BestGuess => Boolean(g));
     if (!guesses.length) return null;
     return guesses.reduce((a, b) => (b.confidence > a.confidence ? b : a));
   }
 
-  function derive(spell) {
-    if (!spell || !spell.ast) {
+  function derive(spell: SpellResult | null): Feedback {
+    // ast and ir are coupled at the source (Brush emits both or neither), so
+    // requiring ir here narrows it without changing the runtime branch taken.
+    if (!spell || !spell.ast || !spell.ir) {
       return { tone: 'idle', title: 'Draw a spell', detail: 'Draw a sigil (and signs), then wrap them to cast.' };
     }
     const { ast, ir } = spell;
@@ -82,7 +100,11 @@
     return { tone: 'warn', title: 'No sigil recognized', detail: `${ringPart}. Draw a known sigil inside the wrap.` };
   }
 
-  const fb = $derived(flash ? { tone: 'cast', title: `Cast: ${pretty(flash.element)}!`, detail: 'The seal unleashes a barrage - one bolt per wrap node.' } : derive(spell));
+  const fb: Feedback = $derived(
+    flash
+      ? { tone: 'cast', title: `Cast: ${pretty(flash.element)}!`, detail: 'The seal unleashes a barrage - one bolt per wrap node.' }
+      : derive(spell),
+  );
 </script>
 
 <div class="banner {fb.tone}" role="status" aria-live="polite">
