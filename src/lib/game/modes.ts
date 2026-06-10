@@ -29,7 +29,7 @@ export const GAMEMODES: Gamemode[] = [
     title: 'Waves',
     accent: '#5a8fd0',
     glyph: '↟',
-    desc: 'Wave defense - enemies arrive in timed waves a minute apart, each bigger and meaner. Brace, then clear the gaps between them.'
+    desc: 'Wave defense - enemies pour from portals in escalating waves. No timer: cast a spell to summon each wave when you are ready, then clear it before calling the next.'
   },
   {
     id: 'playground',

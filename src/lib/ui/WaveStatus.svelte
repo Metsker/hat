@@ -1,14 +1,9 @@
 <script lang="ts">
   // Waves-mode banner, read from the shared gameState the Waves director writes
   // (only mounted in waves mode). While a wave is active it shows the enemies
-  // remaining (the wave lasts until they're all down); between waves it counts
-  // the one-minute breather down to the next.
+  // remaining (the wave lasts until they're all down); between waves there's no
+  // countdown - it prompts the player to cast a spell, which summons the next wave.
   import { gameState } from '../game/gameState.svelte.js';
-
-  const secs = $derived(Math.ceil(gameState.waveCountdownMs / 1000));
-  const countdown = $derived(
-    `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
-  );
 </script>
 
 <div class="wave-status" aria-live="polite">
@@ -20,8 +15,8 @@
     </div>
   {:else}
     <div class="wave-timer">
-      {gameState.wave > 0 ? 'Next wave in' : 'First wave in'}
-      <span class="count">{countdown}</span>
+      <span class="count">Cast a spell</span>
+      {gameState.wave > 0 ? 'for the next wave' : 'to begin'}
     </div>
   {/if}
 </div>

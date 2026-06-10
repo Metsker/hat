@@ -6,6 +6,7 @@ import { addStroke, removeEdge } from '../draw/grid/merge.js';
 import { findSealedGroups, polygonFromLoop, loopContainsNode } from '../draw/parser/composition.js';
 import { CONFIG } from '../draw/config.js';
 import { FxLayer } from './fx/FxLayer.js';
+import { gameState } from './gameState.svelte.js';
 import type { FederatedPointerEvent, StrokeInput, StrokeStyle } from 'pixi.js';
 import type { World } from './World.js';
 import type { CastHandler, CastUnit, SpellResult } from './types.js';
@@ -175,6 +176,12 @@ export class Brush {
   app: Application;
   dictionary: Dictionary;
   onSpell?: (s: SpellResult) => void;
+  /**
+   * Fired once each time a sealed group becomes a live cast barrage (see
+   * startBarrage) - i.e. "the player activated a spell". Optional, off by
+   * default; the waves mode hooks it to summon the next wave on the first cast.
+   */
+  onCast?: () => void;
   world: World | null;
   castHandler: CastHandler;
   /**
@@ -196,6 +203,18 @@ export class Brush {
   /** Casting seals firing in parallel; each has its own ring + progress. */
   barrages: Barrage[];
   lastErase: Point | null;
+  /**
+   * Mana - the conserved ink budget (ADR-0002). Off by default: with `manaLimited`
+   * false the brush draws freely (survivors / playground / editor = infinite mana).
+   * A mode calls configureMana() to switch it on. `maxMana` is the live capacity
+   * (portal upgrades grow it via addMaxMana); `manaStart` is the per-run starting
+   * value a restart rewinds to. Available mana = maxMana - nodes currently bound in
+   * the pending composition; a node binds one when drawn and refunds when cast or
+   * erased, so the budget caps how much can be drawn at once, not how often.
+   */
+  manaLimited: boolean;
+  manaStart: number;
+  maxMana: number;
   private _dirty: { grid: boolean; strokes: boolean; casts: boolean };
   layer: Container;
   grid: Graphics;
@@ -238,6 +257,9 @@ export class Brush {
     this.erasing = false;
     this.barrages = [];
     this.lastErase = null;
+    this.manaLimited = false; // infinite until a mode calls configureMana()
+    this.manaStart = 0;
+    this.maxMana = 0;
 
     // Dirty flags: which layers need a redraw on the next render pass.
     this._dirty = { grid: true, strokes: false, casts: false };
@@ -265,12 +287,16 @@ export class Brush {
       this.litNodes
     );
 
-    // Cast FX (fireballs, bursts, activation rings) live in this layer, whose origin
-    // is kept pinned to the lattice anchor (the camera). Effects are drawn in that
-    // world-local frame, so a spell stays put in the world - launching from the seal
-    // and scrolling with it - instead of being glued to the screen near the player.
+    // Cast FX (fireballs, bursts) live in this layer, pinned to the camera origin
+    // (see fxOrigin) - the SAME frame the world's actors and the SpellSystem's
+    // overlay FX use. Crucially NOT the lattice anchor, which adds a half-tile so
+    // nodes centre on tiles: drawing the FX in the anchor frame put every launched
+    // effect half a tile off the sigil/wrap nodes (and off the enemies it hit).
+    // Effects are world-local in this frame, so a spell stays put in the world -
+    // launching from the seal and scrolling with it - not glued to the screen.
     this.castFx = new Container();
-    this.castFx.position.set(this.anchor.x, this.anchor.y);
+    const fxo = this.fxOrigin();
+    this.castFx.position.set(fxo.x, fxo.y);
     this.fxLayer = new FxLayer(app, this.castFx);
 
     this.fx = new Container(); // eraser cursor, screen space, on top
@@ -308,7 +334,8 @@ export class Brush {
       this.anchor = this.world
         ? this.cameraAnchor()
         : { x: this.app.screen.width / 2, y: this.app.screen.height / 2 };
-      this.castFx.position.set(this.anchor.x, this.anchor.y);
+      const o = this.fxOrigin();
+      this.castFx.position.set(o.x, o.y);
       this.cursorPos = { x: this.app.screen.width / 2, y: this.app.screen.height / 2 };
       this.markDirty('grid', 'strokes', 'casts');
     };
@@ -374,7 +401,8 @@ export class Brush {
     const a = this.cameraAnchor();
     if (a.x === this.anchor.x && a.y === this.anchor.y) return;
     this.anchor = a;
-    this.castFx.position.set(a.x, a.y); // keep cast effects pinned to the world
+    const o = this.fxOrigin();
+    this.castFx.position.set(o.x, o.y); // keep cast effects pinned to the world (camera frame)
 
     // The world just scrolled under a stationary (or slowly-moving) pointer. Keep the
     // active gesture tracking the cursor's *new* world position so a drag or erase
@@ -409,6 +437,20 @@ export class Brush {
     if (!w) return { x: this.app.screen.width / 2, y: this.app.screen.height / 2 };
     const half = (w.tilemap?.tilePx ?? 0) / 2;
     return { x: w.camera.x + half, y: w.camera.y + half };
+  }
+
+  /**
+   * Origin of the cast-FX frame: the camera origin itself - NOT the lattice
+   * anchor, which is offset half a tile so the dots centre on tiles. The cast
+   * handler's coordinates (fxLocal of a node) are world-local in this frame, the
+   * same one the world's actors, overlay FX and tilemap share, so a launched
+   * effect lines up exactly with the sigil/wrap nodes and the enemies it hits.
+   * With no world (editor) it falls back to screen centre, matching the anchor.
+   */
+  fxOrigin(): Point {
+    const w = this.world;
+    if (!w) return { x: this.app.screen.width / 2, y: this.app.screen.height / 2 };
+    return { x: w.camera.x, y: w.camera.y };
   }
 
   /** Pixel position of grid node (c, r). */
@@ -490,7 +532,61 @@ export class Brush {
     if (this.barrages.length && this.isBlocked({ c, r })) return;
     if (!this.nodeOnFloor({ c, r })) return; // floor tiles only - no drawing on walls or void
     if (last && !this.linkOnFloor(last, { c, r })) return; // and the link to it can't cross a wall
+    // Mana: a fresh node binds one mana - refuse to extend the drag past capacity.
+    // A node already bound (re-traced into an existing shape) costs nothing, so
+    // merging strokes never blocks even when the budget is otherwise full.
+    if (this.manaLimited && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) return;
     this.visited.push({ c, r });
+  }
+
+  /**
+   * Turn the mana budget on for this run (waves mode). Each drawn node binds one
+   * mana; sealing or erasing the shape refunds it. `start` is the starting
+   * capacity, rewound to on restart; portal upgrades grow it via addMaxMana.
+   */
+  configureMana(start: number) {
+    this.manaLimited = true;
+    this.manaStart = start;
+    this.maxMana = start;
+    this.publishMana();
+  }
+
+  /** Permanently raise capacity (a collected portal upgrade orb). */
+  addMaxMana(amount: number) {
+    if (!this.manaLimited) return;
+    this.maxMana += amount;
+    this.publishMana();
+  }
+
+  /** Restart: rewind capacity to the run's starting value (upgrades are per-run). */
+  resetMana() {
+    if (!this.manaLimited) return;
+    this.maxMana = this.manaStart;
+    this.publishMana();
+  }
+
+  /** Distinct grid nodes currently bound in the pending composition (+ the live drag). */
+  boundNodeCount(): number {
+    const seen = new Set<string>();
+    for (const stroke of this.strokes) for (const n of stroke) seen.add(`${n.c},${n.r}`);
+    for (const n of this.visited) seen.add(`${n.c},${n.r}`);
+    return seen.size;
+  }
+
+  /** Is node (c, r) already bound - in a pending shape or the live drag? Re-tracing it is free. */
+  private isNodeBound(c: number, r: number): boolean {
+    for (const stroke of this.strokes) for (const n of stroke) if (n.c === c && n.r === r) return true;
+    for (const n of this.visited) if (n.c === c && n.r === r) return true;
+    return false;
+  }
+
+  /** Push available mana (capacity - bound nodes) to the HUD; skipped if unchanged. */
+  private publishMana() {
+    if (!this.manaLimited) return;
+    const avail = this.maxMana - this.boundNodeCount();
+    if (avail !== gameState.mana || this.maxMana !== gameState.maxMana) {
+      gameState.setMana(avail, this.maxMana);
+    }
   }
 
   onDown(e: FederatedPointerEvent) {
@@ -502,6 +598,7 @@ export class Brush {
       this.lastErase = { x, y };
       this.cursor.visible = true;
       this.cursor.position.set(x, y);
+      this.world?.player.setCasting('erase'); // the witch scrubs while erasing
       if (this.erasePointAt(x, y)) this.markDirty('strokes');
       this.markDirty('grid');
       return;
@@ -509,6 +606,7 @@ export class Brush {
     this.drawing = true;
     this.visited = [];
     this.tip = null;
+    this.world?.player.setCasting('draw'); // the witch channels while drawing
     this.appendSample(x, y); // snaps to nearest cell, off casting seals
     this.markDirty('grid', 'strokes');
   }
@@ -543,6 +641,7 @@ export class Brush {
     if (this.drawing) {
       this.drawing = false;
       this.tip = null;
+      this.world?.player.setCasting(null); // drop the channelling pose
       if (this.visited.length >= 2) {
         // Fold the drag into the composition: shapes it touches merge into one,
         // and every node/edge it shares is kept only once (drawn over only once).
@@ -554,6 +653,7 @@ export class Brush {
       this.erasing = false;
       this.lastErase = null;
       this.cursor.visible = false;
+      this.world?.player.setCasting(null); // drop the scrubbing pose
       this.recompute();
     }
   }
@@ -888,6 +988,11 @@ export class Brush {
     if (tip) {
       lit.circle(tip.x, tip.y, TIP_RADIUS).fill({ color: INK_COLOR, alpha: 0.9 });
     }
+
+    // Every change to the pending composition flows through here (draw, erase,
+    // cast-consume, clear all raise the 'strokes' dirty flag), so it's the one
+    // place to refresh the HUD's available mana from the new bound-node count.
+    this.publishMana();
   }
 
   /**
@@ -930,9 +1035,8 @@ export class Brush {
       elapsed: interval // fire the first node immediately
     });
 
-    // The sealed group becomes a barrage; the caller frees its strokes. A fresh
-    // activation ring punctuates each seal so concurrent casts are distinguishable.
-    this.pulseRing(glyphAST.ring);
+    // The sealed group becomes a barrage; the caller frees its strokes.
+    this.onCast?.(); // "a spell was activated" - the waves director summons the wave on the first
   }
 
   /** Advance every active barrage; fire a node each interval; retire completed ones. */
@@ -953,6 +1057,8 @@ export class Brush {
         if (b.holdElapsed >= CAST_HOLD_MS + CAST_FADE_MS) {
           continue; // fully faded; drop it (do not keep in survivors)
         }
+      } else {
+        changed = true; // still filling - redraw every frame so the progress line creeps smoothly
       }
       survivors.push(b);
     }
@@ -1061,6 +1167,30 @@ export class Brush {
   }
 
   /**
+   * Screen-px points tracing the closed wrap ring from node 0 to a fractional
+   * progress `prog` in [0, N] (whole part = nodes fully passed, fraction = how far
+   * along the next segment). The last point is interpolated, so the progress line
+   * can end mid-segment and creep smoothly rather than snapping node to node.
+   */
+  ringProgressPx(wrapNodes: GridNode[], prog: number): Point[] {
+    const N = wrapNodes.length;
+    if (N === 0 || prog <= 0) return [];
+    const pts: Point[] = [];
+    const whole = Math.min(N, Math.floor(prog));
+    for (let i = 0; i <= whole; i += 1) {
+      const n = wrapNodes[i % N];
+      pts.push(this.nodePx(n.c, n.r));
+    }
+    const t = prog - whole;
+    if (t > 1e-3 && whole < N) {
+      const a = this.nodePx(wrapNodes[whole % N].c, wrapNodes[whole % N].r);
+      const b = this.nodePx(wrapNodes[(whole + 1) % N].c, wrapNodes[(whole + 1) % N].r);
+      pts.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+    return pts;
+  }
+
+  /**
    * Draw every active casting seal: the engine (inner shapes), the full wrap ring as
    * a dim intact track, and a bright element-coloured progress line traced over the
    * ring - one segment per unit fired - until it closes.
@@ -1086,6 +1216,24 @@ export class Brush {
       link.stroke(opts);
     };
 
+    // The progress line ends on an interpolated point (a partial segment), so it
+    // is stroked from raw pixel points rather than grid nodes - one crisp pass and
+    // one widening additive-glow pass, mirroring polyline()/glowPolylines().
+    const polylinePx = (pts: Point[], opts: StrokeInput) => {
+      if (pts.length < 2) return;
+      link.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) link.lineTo(pts[i].x, pts[i].y);
+      link.stroke(opts);
+    };
+    const glowPolylinePx = (pts: Point[], color: number, alphaScale: number) => {
+      if (alphaScale <= 0 || pts.length < 2) return;
+      for (const step of LINK_GLOW_STEPS) {
+        glow.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i += 1) glow.lineTo(pts[i].x, pts[i].y);
+        glow.stroke({ width: step.width, color, cap: 'round', join: 'round', alpha: step.alpha * alphaScale });
+      }
+    };
+
     for (const b of this.barrages) {
       const N = b.wrapNodes.length;
       const ink: StrokeStyle = { width: LINK_WIDTH, color: INK_COLOR, cap: 'round', join: 'round' };
@@ -1094,6 +1242,16 @@ export class Brush {
       const fade =
         b.fired >= N ? Math.max(0, 1 - Math.max(0, b.holdElapsed - CAST_HOLD_MS) / CAST_FADE_MS) : 1;
 
+      // Fractional progress: the tip TRAILS at the last-fired node (fired-1) and
+      // creeps toward the next, so it stays in lockstep with that node's spark and
+      // bolt (a unit fires from node[j] exactly as the tip sits on node[j]). frac
+      // is how far the current interval has elapsed - forced to 1 once the ring has
+      // closed, so the final closing segment draws full. prog is the tip's
+      // parametric position along the ring in [0, N].
+      const frac = b.fired < N ? Math.min(1, b.elapsed / b.interval) : 1;
+      const prog = Math.max(0, Math.min(N, b.fired - 1 + frac));
+      const progPts = this.ringProgressPx(b.wrapNodes, prog);
+
       // Bloom under this seal (additive, beneath the crisp lines): the engine and
       // the full ring glow faintly in amber; the bright progress line and the fired
       // wrap nodes glow stronger in the element colour - light tracing the cast.
@@ -1101,23 +1259,15 @@ export class Brush {
       this.glowPolylines(glow, [b.wrapNodes], INK_COLOR, true, 0.45 * fade);
       this.glowNodes(glow, b.inner.flat(), INK_COLOR, 0.85 * fade);
       this.glowNodes(glow, b.wrapNodes.slice(b.fired), INK_COLOR, 0.7 * fade); // pending: amber
-      if (b.fired > 0) {
-        const gpts: GridNode[] = [];
-        for (let i = 0; i <= b.fired; i += 1) gpts.push(b.wrapNodes[i % N]);
-        this.glowPolylines(glow, [gpts], b.color, false, 1.1 * fade);
-        this.glowNodes(glow, b.wrapNodes.slice(0, b.fired), b.color, fade); // fired: element colour
-      }
+      glowPolylinePx(progPts, b.color, 1.1 * fade);
+      this.glowNodes(glow, b.wrapNodes.slice(0, b.fired), b.color, fade); // fired: element colour
 
       // Engine: the sigil + signs, full ink.
       for (const path of b.inner) polyline(path, false, { ...ink, alpha: 0.95 * fade });
       // The ring: a full, intact, dim track for the whole cast.
       polyline(b.wrapNodes, true, { ...ink, alpha: 0.4 * fade });
-      // Progress: a bright line over the ring, advancing one segment per unit.
-      if (b.fired > 0) {
-        const pts: GridNode[] = [];
-        for (let i = 0; i <= b.fired; i += 1) pts.push(b.wrapNodes[i % N]);
-        polyline(pts, false, { width: LINK_WIDTH + 2, color: b.color, cap: 'round', join: 'round', alpha: 0.95 * fade });
-      }
+      // Progress: a bright line over the ring, creeping smoothly to the fractional tip.
+      polylinePx(progPts, { width: LINK_WIDTH + 2, color: b.color, cap: 'round', join: 'round', alpha: 0.95 * fade });
 
       // Engine dots.
       for (const path of b.inner) {
@@ -1127,7 +1277,8 @@ export class Brush {
           lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: INK_COLOR, alpha: 0.95 * fade });
         }
       }
-      // Ring dots: fired nodes glow in the element colour, pending stay amber.
+      // Ring dots: a node lights (element colour) exactly when its unit fires - the
+      // same instant the trailing tip sits on it - and stays amber until then.
       for (let i = 0; i < N; i += 1) {
         const p = this.nodePx(b.wrapNodes[i].c, b.wrapNodes[i].r);
         const done = i < b.fired;
@@ -1156,16 +1307,6 @@ export class Brush {
       b.holdElapsed = Math.max(b.holdElapsed, CAST_HOLD_MS); // skip the hold, fade now
     }
     this.markDirty('casts');
-  }
-
-  /** A one-shot activation ring at the seal centre (purely visual). */
-  pulseRing(ring: GlyphAST['ring'] | undefined) {
-    const center = this.fxLocal(ring?.center ?? this.anchor); // world-local, scrolls with the seal
-    this.fxLayer.pulseRing({
-      x: center.x,
-      y: center.y,
-      radius: ring?.radius ?? this.spacing
-    });
   }
 
   /** Clear the pending composition and abort any casting seals; the grid stays. */

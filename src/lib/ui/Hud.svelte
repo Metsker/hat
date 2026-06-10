@@ -1,21 +1,37 @@
 <script lang="ts">
-  // Survival HUD: hearts, run timer, kill count. Reads the shared gameState
-  // rune store that the game systems (Enemies, SpellSystem, Player) write.
+  // Survival HUD: mana, hearts, run timer, kill count. Reads the shared gameState
+  // rune store that the game systems (Enemies, SpellSystem, Player, Brush) write.
+  // The mana bar shows only when a mode runs a finite budget (waves sets maxMana
+  // > 0 via Brush.configureMana); survivors / playground leave it 0, i.e. hidden.
   import { gameState } from '../game/gameState.svelte.js';
 
   const mmss = $derived(
     `${String(Math.floor(gameState.seconds / 60)).padStart(2, '0')}:${String(gameState.seconds % 60).padStart(2, '0')}`
   );
+  const manaPct = $derived(
+    gameState.maxMana > 0 ? Math.max(0, Math.min(100, (gameState.mana / gameState.maxMana) * 100)) : 0
+  );
 </script>
 
 <div class="hud">
-  <div class="hearts" aria-label="health">
-    {#each Array(gameState.maxHp) as _, i}
-      <span class="heart" class:lost={i >= gameState.hp}>{i < gameState.hp ? '♥' : '♡'}</span>
-    {/each}
+  {#if gameState.maxMana > 0}
+    <div class="mana" aria-label="mana">
+      <span class="mana-icon">✦</span>
+      <div class="mana-bar">
+        <div class="mana-fill" style="width:{manaPct}%"></div>
+      </div>
+      <span class="mana-num">{gameState.mana}/{gameState.maxMana}</span>
+    </div>
+  {/if}
+  <div class="vitals">
+    <div class="hearts" aria-label="health">
+      {#each Array(gameState.maxHp) as _, i}
+        <span class="heart" class:lost={i >= gameState.hp}>{i < gameState.hp ? '♥' : '♡'}</span>
+      {/each}
+    </div>
+    <div class="stat timer">{mmss}</div>
+    <div class="stat kills">☠ {gameState.kills}</div>
   </div>
-  <div class="stat timer">{mmss}</div>
-  <div class="stat kills">☠ {gameState.kills}</div>
 </div>
 
 <style>
@@ -24,12 +40,18 @@
     left: 16px;
     bottom: 16px;
     display: flex;
-    align-items: center;
-    gap: 16px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
     font: 600 14px/1 system-ui, sans-serif;
     color: #cfc6e6;
     user-select: none;
     pointer-events: none;
+  }
+  .vitals {
+    display: flex;
+    align-items: center;
+    gap: 16px;
   }
   .hearts {
     display: flex;
@@ -52,5 +74,39 @@
   }
   .kills {
     color: #ffb74d;
+  }
+  .mana {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border: 1px solid #4a4368;
+    border-radius: 6px;
+    background: #1b1830cc;
+  }
+  .mana-icon {
+    font-size: 15px;
+    color: #ffd24a;
+    text-shadow: 0 0 7px #ffd24a88;
+  }
+  .mana-bar {
+    width: 132px;
+    height: 9px;
+    border-radius: 5px;
+    background: #2a2440;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px #00000033;
+  }
+  .mana-fill {
+    height: 100%;
+    border-radius: 5px;
+    background: linear-gradient(90deg, #ffb74d, #ffd24a);
+    box-shadow: 0 0 8px #ffd24a99;
+    transition: width 0.12s ease-out;
+  }
+  .mana-num {
+    color: #f0eaff;
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
   }
 </style>
