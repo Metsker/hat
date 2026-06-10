@@ -55,14 +55,18 @@ function gridFrames(texture: Texture, cellSize: number, cols: number, rows: numb
 
 /** Load and slice everything the game renders into ready Texture[] arrays. */
 export async function loadGameAssets(): Promise<GameAssets> {
+  // Base-relative so these /assets paths resolve under the Pages project
+  // subpath: BASE_URL is '/hat/' in the deployed build, '/' in dev, always
+  // trailing-slashed.
+  const base = import.meta.env.BASE_URL;
   const manifest: Record<string, string> = {};
-  for (let i = 1; i <= 4; i += 1) manifest[`player_idle_${i}`] = `/assets/player/idle_${i}.png`;
+  for (let i = 1; i <= 4; i += 1) manifest[`player_idle_${i}`] = `${base}assets/player/idle_${i}.png`;
   for (const kind of ENEMY_KINDS) {
     for (const anim of ENEMY_ANIMS) {
-      manifest[`${kind}_${anim}`] = `/assets/enemies/${kind}_${anim}.png`;
+      manifest[`${kind}_${anim}`] = `${base}assets/enemies/${kind}_${anim}.png`;
     }
   }
-  manifest.tileset = '/assets/tiles/dungeon_tileset.png';
+  manifest.tileset = `${base}assets/tiles/dungeon_tileset.png`;
 
   const loaded: Record<string, Texture> = await Assets.load(
     Object.entries(manifest).map(([alias, src]) => ({ alias, src }))

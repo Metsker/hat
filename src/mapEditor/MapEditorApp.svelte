@@ -62,9 +62,18 @@
 
   onMount(async () => {
     try {
-      const res = await fetch('/__editor/level');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const level = (await res.json()) as Level;
+      // Dev edits the real arena.json in place through the dev server. The
+      // deployed (static) build has no server, so it reads the bundled copy -
+      // Vite rewrites this new URL to the hashed asset - and opens read-only.
+      let level: Level;
+      if (import.meta.env.DEV) {
+        const res = await fetch('/__editor/level');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        level = (await res.json()) as Level; // untyped fetch JSON boundary
+      } else {
+        const res = await fetch(new URL('../lib/game/levels/arena.json', import.meta.url));
+        level = (await res.json()) as Level; // untyped fetch JSON boundary
+      }
       meta = { name: level.name ?? 'arena', tileSize: level.tileSize ?? 16, scale: level.scale ?? 6 };
       width = level.width;
       height = level.height;
@@ -73,7 +82,7 @@
       grid = level.rows.map((row) => row.padEnd(level.width, ' ').split(''));
 
       tilesetImg = new Image();
-      tilesetImg.src = '/assets/tiles/dungeon_tileset.png';
+      tilesetImg.src = `${import.meta.env.BASE_URL}assets/tiles/dungeon_tileset.png`;
       await tilesetImg.decode();
     } catch (e) {
       error =
@@ -270,6 +279,14 @@
   }
 
   async function save() {
+    // No dev server on the static deploy, so "Save" downloads the level JSON to
+    // commit back by hand instead of writing arena.json in place.
+    if (!import.meta.env.DEV) {
+      download();
+      dirty = false;
+      saveState = 'saved';
+      return;
+    }
     saveState = 'saving';
     try {
       const res = await fetch('/__editor/level', {

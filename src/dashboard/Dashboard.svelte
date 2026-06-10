@@ -14,9 +14,13 @@
     desc: string;
   }
 
+  // Base-relative so the cards link correctly under the Pages project subpath
+  // (BASE_URL is '/hat/' in the deployed build, '/' in dev; always ends in '/').
+  const base = import.meta.env.BASE_URL;
+
   const gamemodes: Route[] = GAMEMODES.map((m) => ({
     title: m.title,
-    href: `/index.html?mode=${m.id}`,
+    href: `${base}index.html?mode=${m.id}`,
     accent: m.accent,
     glyph: m.glyph,
     desc: m.desc,
@@ -25,14 +29,14 @@
   const editors: Route[] = [
     {
       title: 'Map Editor',
-      href: '/map-editor.html',
+      href: `${base}map-editor.html`,
       accent: '#4a9d7f',
       glyph: '▦',
       desc: 'Author tile levels - paint floor, wall and void, drop decor, place the spawn.',
     },
     {
       title: 'Spell Editor',
-      href: '/editor.html',
+      href: `${base}editor.html`,
       accent: '#8a6ad0',
       glyph: '◈',
       desc: 'Author the casting dictionary - sigil and sign node-graph shapes and their deltas.',
@@ -70,7 +74,11 @@
     {@render cards(editors)}
   </section>
 
-  <footer>Dev-only hub - editors are served by Vite, not part of the production build.</footer>
+  <footer>
+    Dev hub. In the deployed build the editors open read-only - they load the
+    bundled data and "Save" downloads JSON to commit by hand. Run
+    <code>npm run dev</code> to edit the source files in place.
+  </footer>
 </main>
 
 <style>

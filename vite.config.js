@@ -128,10 +128,31 @@ function levelEditorApi() {
 // The pixel-art packs live in ../hat/assets (the raw source of truth). Runtime
 // art the game loads by URL is copied into ./public/assets as the game grows;
 // the running skeleton draws placeholders with Graphics so it needs no art.
-export default defineConfig({
+export default defineConfig(({ command, isPreview }) => ({
+  // GitHub Pages serves this repo as a project page under /hat/, so the built
+  // site needs that base for every asset and page URL to resolve. `vite
+  // preview` previews that same build, so it uses /hat/ too; only the dev
+  // server stays at root ('/') - the local workflow and the dev-only editor
+  // APIs above are unaffected. `import.meta.env.BASE_URL` tracks this value.
+  base: command === 'build' || isPreview ? '/hat/' : '/',
   plugins: [svelte(), dictionaryEditorApi(), levelEditorApi()],
   server: {
     port: 5173,
     host: true,
   },
-});
+  build: {
+    // PixiJS v8 ships top-level await; Vite's default build target rejects it.
+    // esnext lets esbuild emit TLA in the production bundle.
+    target: 'esnext',
+    rollupOptions: {
+      // Every dashboard page is its own HTML entry, so all four ship to Pages -
+      // not just index.html (Vite's lone default input).
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        dashboard: fileURLToPath(new URL('./dashboard.html', import.meta.url)),
+        editor: fileURLToPath(new URL('./editor.html', import.meta.url)),
+        mapEditor: fileURLToPath(new URL('./map-editor.html', import.meta.url)),
+      },
+    },
+  },
+}));

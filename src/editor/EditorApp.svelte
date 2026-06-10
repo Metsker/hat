@@ -115,9 +115,26 @@
 
   onMount(async () => {
     try {
-      const res = await fetch('/__editor/dictionary');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as Dictionary;
+      // Dev edits the real sigils.json/signs.json in place through the dev
+      // server. The deployed (static) build has no server, so it reads the two
+      // bundled files - Vite rewrites these new URLs to hashed assets - and
+      // opens read-only.
+      let data: Dictionary;
+      if (import.meta.env.DEV) {
+        const res = await fetch('/__editor/dictionary');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        data = (await res.json()) as Dictionary; // untyped fetch JSON boundary
+      } else {
+        const [sg, sn] = await Promise.all([
+          fetch(new URL('../lib/draw/dictionary/sigils.json', import.meta.url)).then(
+            (r) => r.json() as Promise<Dictionary['sigils']>, // untyped fetch JSON boundary
+          ),
+          fetch(new URL('../lib/draw/dictionary/signs.json', import.meta.url)).then(
+            (r) => r.json() as Promise<Dictionary['signs']>, // untyped fetch JSON boundary
+          ),
+        ]);
+        data = { sigils: sg, signs: sn };
+      }
       sigils = (data.sigils ?? []).map((s) => ({
         id: s.id,
         displayName: s.displayName,
@@ -345,6 +362,16 @@
   }
 
   async function save() {
+    // No dev server on the static deploy, so "Save" downloads the two
+    // dictionary files to commit back by hand instead of writing them in place.
+    if (!import.meta.env.DEV) {
+      const data = payload();
+      download('sigils.json', data.sigils);
+      download('signs.json', data.signs);
+      dirty = false;
+      saveState = 'saved';
+      return;
+    }
     saveState = 'saving';
     try {
       const res = await fetch('/__editor/dictionary', {
