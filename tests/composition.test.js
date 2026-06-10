@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { analyzeComposition } from "../src/lib/draw/parser/composition.js";
+import { analyzeComposition, findSealedGroups } from "../src/lib/draw/parser/composition.js";
 
 const box = (size) => [
   { c: 0, r: 0 },
@@ -61,4 +61,60 @@ test("two well-separated inner shapes are valid", () => {
   assert.equal(result.sealed, true);
   assert.equal(result.valid, true);
   assert.equal(result.inner.length, 2);
+});
+
+// A box shifted right by `dx` columns, so two boxes can sit side by side.
+const boxAt = (dx, size) => box(size).map((n) => ({ c: n.c + dx, r: n.r }));
+
+test("a wrap seals only what it encloses; a shape outside it is ignored", () => {
+  // A box around one triangle, plus a far triangle entirely outside the box.
+  const inner = triangle(2, 2);
+  const outside = triangle(20, 20);
+  const result = analyzeComposition([inner, box(8), outside]);
+  assert.equal(result.sealed, true);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.inner, [inner]); // the outsider is not pulled into the seal
+});
+
+test("findSealedGroups returns one group for a single wrap", () => {
+  const inner = triangle(2, 2);
+  const outer = box(8);
+  const groups = findSealedGroups([inner, outer]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].wrap, outer);
+  assert.deepEqual(groups[0].inner, [inner]);
+});
+
+test("findSealedGroups finds every disjoint seal at once (multiple spells)", () => {
+  // Two side-by-side wraps, each enclosing its own triangle - the screenshot case.
+  const triL = triangle(2, 2);
+  const boxL = box(6);
+  const triR = triangle(22, 2);
+  const boxR = boxAt(20, 6);
+  const groups = findSealedGroups([triL, boxL, triR, boxR]);
+  assert.equal(groups.length, 2);
+  const wraps = groups.map((g) => g.wrap);
+  assert.ok(wraps.includes(boxL) && wraps.includes(boxR));
+  // Each group claims only its own inner triangle.
+  for (const g of groups) {
+    assert.equal(g.inner.length, 1);
+  }
+  assert.deepEqual(
+    groups.flatMap((g) => g.inner).sort((a, b) => a[0].c - b[0].c),
+    [triL, triR]
+  );
+});
+
+test("findSealedGroups skips an overlapping wrap but keeps a clean one", () => {
+  const triClean = triangle(2, 2);
+  const boxClean = box(6);
+  const touching = triangle(20, 3); // sits on its wrap's left edge -> overlap
+  const boxMessy = boxAt(20, 6);
+  const groups = findSealedGroups([triClean, boxClean, touching, boxMessy]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].wrap, boxClean);
+});
+
+test("findSealedGroups returns nothing when no wrap encloses anything", () => {
+  assert.deepEqual(findSealedGroups([triangle(1, 1), triangle(9, 9)]), []);
 });

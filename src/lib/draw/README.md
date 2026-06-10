@@ -11,9 +11,16 @@ fast way to develop and debug recognition without a browser.
 
 A persistent grid of dots sits on the floor. The player drags across nodes to
 trace **shapes**, then draws a closed **wrap** of any shape around them to seal
-and cast (the "wrap-to-cast" model). Whichever closed stroke *encloses* the
-others is the wrap (the compiler's "ring"); the inner shapes are the **sigil**
-(element) plus any **signs** (modifiers). Shapes may not overlap.
+and cast (the "wrap-to-cast" model). A closed stroke that *encloses* one or more
+others is a wrap (the compiler's "ring"); the shapes it contains are the
+**sigil** (element) plus any **signs** (modifiers).
+
+A wrap seals **only what it encloses** - shapes outside it are left for another
+wrap or stay pending - so several independent seals can sit on the grid at once
+and each fires as its own spell. `analyzeComposition` reports the first seal (for
+the live preview and its overlap warnings); `findSealedGroups` returns every
+clean, disjoint seal, which is how the brush fires concurrent barrages. Within a
+single seal, shapes may not overlap each other or touch the wrap.
 
 Recognition is **scale-invariant**: a shape drawn small or large is the same
 spell - the size only sets the power.
@@ -35,9 +42,10 @@ node paths (one per drawn shape)
   pixel<->node helpers, `gridBounds`.
 - **parser/** - `shapeNormalizer.ts` (collapse to corners, translate + GCD-divide
   -> scale-invariant `normalizedEdgeSet`), `patternRecognizer.ts` (`matchShape`:
-  exact edge-set match), `composition.ts` (`analyzeComposition`: find the wrap,
-  enforce no-overlap), `patternClassifier.ts` (`classifyPattern`: synthesize the
-  GlyphAST), `glyphWarnings.ts` (warning strings).
+  exact edge-set match), `composition.ts` (`analyzeComposition`: the first seal +
+  overlap reporting; `findSealedGroups`: every clean seal at once),
+  `patternClassifier.ts` (`classifyPattern`: synthesize the GlyphAST per seal),
+  `glyphWarnings.ts` (warning strings).
 - **compiler/** - `spellBuilder.ts` + `semanticRules.ts` + `spellDirection.ts` +
   `spellQuality.ts` -> `SpellIR` (validity, active/prepared, element,
   manifestations, direction, force/spread/focus/range/duration, quality, effectScale).
@@ -48,8 +56,9 @@ node paths (one per drawn shape)
   (confidence/instability), `renderer.effectSize` (size -> power).
 
 The PixiJS side (`src/lib/game/Brush.ts`) renders the grid, snaps pointer input
-to nodes, accumulates shapes, and runs `classifyPattern` + `compileSpell` after
-each stroke - firing a cast pulse when a wrap seals a valid glyph.
+to nodes, accumulates shapes, and after each stroke runs `findSealedGroups` +
+`classifyPattern` + `compileSpell` - firing one concurrent barrage per sealed
+group and consuming just those strokes, so unwrapped shapes stay pending.
 
 ## Vocabulary
 
@@ -88,5 +97,6 @@ it to `sigils.json`/`signs.json` with its `semantic`. The Spellbook preview and 
 ## Status
 
 `npm test` (`node --test tests`) covers recognition, scale-invariance,
-composition (wrap/overlap/multiple-sigils), and the compiler. The live app casts
-by drawing a sigil and wrapping it.
+composition (wrap/overlap/multiple-sigils, plus multi-seal `findSealedGroups`),
+and the compiler. The live app casts by drawing a sigil and wrapping it - and
+fires multiple spells at once by wrapping several clusters.

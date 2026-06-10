@@ -22,3 +22,11 @@ The ported [wha-spell-simulator](https://github.com/ytnrvdf/wha-spell-simulator)
 - **Closed ring -> `active`** = the cast commit this ADR describes: the loop encloses >= 1 mark over the minimum area, so the spell fires.
 
 So the simulator's "recognize even with an incomplete ring" becomes our forming-loop preview, and `SpellIR.active` is the single signal the game watches to fire a spell. Nothing fires until completeness crosses the close threshold *and* the min-area + at-least-one-enclosed-mark rules pass.
+
+## Amendment (2026-06-10): a wrap seals only what it encloses (multiple spells)
+
+The original implementation over-read this ADR: it required the wrap to enclose *every* pending mark, so two clusters wrapped side by side cast nothing - neither wrap contained the other cluster. That contradicts the rule as written ("encloses **at least one** mark"). The model is now per-seal:
+
+- A wrap fires **only the marks inside it**; marks outside belong to another wrap or stay pending. Closing one wrap consumes just that seal's strokes and leaves any other clusters alone, so you can build several spells and fire each as you close its loop.
+- Several seals coexist as **concurrent barrages** (already supported once each fired) - `Brush.recompute` calls `findSealedGroups` and fires one barrage per clean, disjoint seal.
+- The no-overlap rule is now **per seal**: marks may not touch their wrap or each other *within* a seal; marks in different seals are independent. An overlapping wrap still fizzles and keeps its marks pending for tweaking (ADR-0002), without blocking a clean wrap elsewhere.

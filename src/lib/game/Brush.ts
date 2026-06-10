@@ -3,12 +3,13 @@ import { classifyPattern } from '../draw/parser/patternClassifier.js';
 import { compileSpell } from '../draw/compiler/spellBuilder.js';
 import { snapToGrid } from '../draw/grid/lattice.js';
 import { addStroke, removeEdge } from '../draw/grid/merge.js';
-import { analyzeComposition, polygonFromLoop, loopContainsNode } from '../draw/parser/composition.js';
+import { findSealedGroups, polygonFromLoop, loopContainsNode } from '../draw/parser/composition.js';
 import { CONFIG } from '../draw/config.js';
 import { FxLayer } from './fx/FxLayer.js';
 import type { FederatedPointerEvent, StrokeInput, StrokeStyle } from 'pixi.js';
 import type { World } from './World.js';
 import type { CastHandler, CastUnit, SpellResult } from './types.js';
+import type { SealedGroup } from '../draw/parser/composition.js';
 import type { Dictionary, Element, GlyphAST, GridNode, Point, SpellIR, Trace } from '../draw/index.js';
 
 /** Brush constructor options. */
@@ -62,10 +63,10 @@ const ELEMENT_COLORS: Record<Element, number> = {
   earth: 0xc6924a,
   light: 0xffe7a0
 };
-const PROJECTILE_RADIUS = 13; // px orb radius at effectScale 1
-const PROJECTILE_SPEED = 0.85; // px per ms, baseline (scaled by force)
-const PROJECTILE_MIN_DIST = 360; // px travelled at range 0
-const PROJECTILE_RANGE_DIST = 520; // additional px at range 1
+const PROJECTILE_RADIUS = 26; // px orb radius at effectScale 1
+const PROJECTILE_SPEED = 1.7; // px per ms, baseline (scaled by force)
+const PROJECTILE_MIN_DIST = 720; // px travelled at range 0
+const PROJECTILE_RANGE_DIST = 1040; // additional px at range 1
 
 // Cast barrage: the wrap ring stays fully drawn and a progress line traces over
 // it, lighting one more segment for each unit fired. One unit launches per wrap
@@ -76,7 +77,6 @@ const CAST_INTERVAL_MIN = 120; // floor after hasten signs stack (x0.5 each)
 const CAST_INTERVAL_MAX = 4000; // ceiling after slow signs stack (x2 each)
 const CAST_HOLD_MS = 420; // the completed (fully lit) ring lingers this long at full strength
 const CAST_FADE_MS = 520; // then the whole seal fades out over this long before it clears
-const AREA_INSET = 0.42; // pull an undirected blast in from its wrap node toward centre
 const AREA_BLAST_MS = 320; // undirected in-area explosion fade
 const AREA_BLAST_SCALE = 2.3; // bigger than a projectile orb - it's an area hit
 const NODE_SPARK_MS = 260; // the little flash as a consumed wrap node winks out
@@ -111,11 +111,11 @@ const REVEAL_LEVELS = 4; // dot-brightness steps for the soft fade toward the re
 const WORLD_ORIGIN = { x: 0, y: 0 };
 
 // The casting lattice locks onto the tilemap: one node every NODE_TILE_STRIDE tiles,
-// so a full empty tile sits in the gap between adjacent nodes and each node centres
-// on a floor tile. Both the lattice and the tilemap share the camera offset, so this
-// alignment holds at any player position once spacing is a whole number of tiles.
+// so each node centres on its own floor tile with no empty gap tile between adjacent
+// nodes. Both the lattice and the tilemap share the camera offset, so this alignment
+// holds at any player position once spacing is a whole number of tiles.
 // Without a tilemap the grid falls back to CONFIG.grid.spacingPx (screen-centred).
-const NODE_TILE_STRIDE = 2; // tiles per node step => a 1-tile gap between nodes
+const NODE_TILE_STRIDE = 1; // one node per tile - the lattice sits on every floor tile, no gaps
 
 /**
  * The brush: a persistent node-graph casting surface (a pattern lock). A fixed
@@ -124,14 +124,17 @@ const NODE_TILE_STRIDE = 2; // tiles per node step => a 1-tile gap between nodes
  *
  * Casting is compositional (wrap-to-cast): the player draws a sigil shape and any
  * sign shapes, then a closed "wrap" of any shape around them to seal and fire.
- * Strokes accumulate until a wrap encloses them; shapes may not overlap.
+ * A wrap seals only the shapes it encloses, so several independent seals can sit
+ * on the grid at once - each fires as its own concurrent barrage and shapes
+ * outside every wrap stay pending. Shapes may not overlap within a seal.
  *
  *   strokes -> classifyPattern() -> glyphAST -> compileSpell() -> SpellIR
  *
  * - Left button drag: trace one shape; it joins the pending composition. A node
  *   is lit once and an edge drawn once, so a drag that touches an existing shape
- *   merges into it - you can build one shape over several strokes. The stroke that
- *   closes a wrap around the others casts (ADR-0003), then clears.
+ *   merges into it - you can build one shape over several strokes. Closing a wrap
+ *   casts the shapes it encloses (ADR-0003) and consumes just those; any other
+ *   pending shapes - including a second cluster you are building - are untouched.
  * - Right button drag: erase individual nodes from the pending shapes.
  * - `c` / Delete / Backspace: clear the pending composition.
  *
@@ -396,6 +399,46 @@ export class Brush {
   }
 
   /**
+   * Is grid node `node` over a walkable floor tile? The casting lattice only
+   * lives on the floor - a node may not land on a wall, in the void, or on a
+   * raised earth rampart. With no tilemap (editor / screen-centred fallback)
+   * there is no such restriction.
+   */
+  nodeOnFloor(node: GridNode): boolean {
+    const w = this.world;
+    const tm = w?.tilemap;
+    if (!w || !tm) return true;
+    const p = this.nodePx(node.c, node.r); // screen px; subtract the camera to reach tilemap-local
+    const tx = Math.floor((p.x - w.camera.x) / tm.tilePx);
+    const ty = Math.floor((p.y - w.camera.y) / tm.tilePx);
+    return tm.isWalkableTile(tx, ty);
+  }
+
+  /**
+   * Is the straight link between two floor nodes clear of walls? Both endpoints
+   * are floor, but the segment between them can still cross a wall or the void
+   * (nodes sit a couple tiles apart, and a fast drag can span several) - so the
+   * link is sampled against the tilemap at half-tile steps and rejected if any
+   * sample lands off the floor. With no tilemap there's no restriction.
+   */
+  linkOnFloor(a: GridNode, b: GridNode): boolean {
+    const w = this.world;
+    const tm = w?.tilemap;
+    if (!w || !tm) return true;
+    const pa = this.nodePx(a.c, a.r);
+    const pb = this.nodePx(b.c, b.r);
+    const t = tm.tilePx;
+    const steps = Math.max(1, Math.ceil(Math.hypot(pb.x - pa.x, pb.y - pa.y) / (t * 0.5)));
+    for (let i = 0; i <= steps; i += 1) {
+      const f = i / steps;
+      const tx = Math.floor((pa.x + (pb.x - pa.x) * f - w.camera.x) / t);
+      const ty = Math.floor((pa.y + (pb.y - pa.y) * f - w.camera.y) / t);
+      if (!tm.isWalkableTile(tx, ty)) return false;
+    }
+    return true;
+  }
+
+  /**
    * Feed one screen-space drag sample into the active stroke. Incremental: only
    * the new sample is snapped (the path so far is already in `visited`), so a
    * long drag costs the same per event as a short one.
@@ -408,6 +451,8 @@ export class Brush {
     const last = this.visited[this.visited.length - 1];
     if (last && last.c === c && last.r === r) return;
     if (this.barrages.length && this.isBlocked({ c, r })) return;
+    if (!this.nodeOnFloor({ c, r })) return; // floor tiles only - no drawing on walls or void
+    if (last && !this.linkOnFloor(last, { c, r })) return; // and the link to it can't cross a wall
     this.visited.push({ c, r });
   }
 
@@ -546,28 +591,48 @@ export class Brush {
     }
   }
 
-  /** Run the accumulated composition through the pipeline; cast if a wrap sealed it. */
+  /**
+   * Run the accumulated strokes through the pipeline and fire every sealed group.
+   * Wrap-to-cast is per-seal: each closed wrap fires only the shapes it encloses
+   * (ADR-0003), so several independent spells can be sealed on the grid at once
+   * and run as concurrent barrages. The fired groups' strokes are consumed;
+   * anything outside every wrap stays pending for the next seal.
+   */
   recompute() {
     if (!this.dictionary) {
       this.markDirty('strokes');
       return;
     }
-    const glyphAST = classifyPattern({
-      traces: this.strokes,
+
+    const consumed = new Set<Trace>();
+    for (const group of findSealedGroups(this.strokes)) {
+      const glyphAST = this.classify([group.wrap, ...group.inner]);
+      const ir = compileSpell({ glyphAST, config: CONFIG });
+      if (!ir.active) continue; // sealed but not castable (e.g. no sigil) - leave pending
+      this.startBarrage(glyphAST, ir, group); // wrap nodes feed a timed barrage
+      consumed.add(group.wrap);
+      for (const s of group.inner) consumed.add(s);
+    }
+    if (consumed.size) {
+      this.strokes = this.strokes.filter((s) => !consumed.has(s));
+    }
+
+    // Diagnostics/preview for whatever is still pending (unsealed, overlapping, or
+    // a wrap with no sigil). Nothing here casts - the seals above already fired.
+    const pending = this.classify(this.strokes);
+    this.onSpell?.({ ast: pending, ir: compileSpell({ glyphAST: pending, config: CONFIG }), cast: false });
+    this.markDirty('grid', 'strokes', 'casts');
+  }
+
+  /** Classify a set of strokes into a GlyphAST against the current grid + vocab. */
+  classify(traces: Trace[]): GlyphAST {
+    return classifyPattern({
+      traces,
       anchor: this.anchor,
       spacing: this.spacing,
       dictionary: this.dictionary,
       config: CONFIG,
     });
-    const ir = compileSpell({ glyphAST, config: CONFIG });
-    const cast = ir.active;
-
-    this.onSpell?.({ ast: glyphAST, ir, cast });
-    if (cast) {
-      this.startBarrage(glyphAST, ir); // wrap nodes feed a timed barrage
-    } else {
-      this.markDirty('strokes');
-    }
   }
 
   /**
@@ -609,6 +674,13 @@ export class Brush {
     const cy0 = Math.ceil((0 - this.anchor.y) / spacing);
     const cy1 = Math.floor((height - this.anchor.y) / spacing);
 
+    // The lattice only exists on the floor: nodes over a wall or the void are
+    // skipped entirely (no dot, no cell frame), so the reveal reads exactly
+    // where a spell can be drawn. Camera offset maps screen px -> tilemap-local.
+    const tm = this.world?.tilemap;
+    const camX = this.world?.camera.x ?? 0;
+    const camY = this.world?.camera.y ?? 0;
+
     const best = new Map<string, number>(); // "c,r" -> nearest-centre distance^2 (revealed nodes only)
     for (const ctr of centers) {
       const cc = Math.round((ctr.x - this.anchor.x) / spacing);
@@ -624,6 +696,9 @@ export class Brush {
           const px = this.anchor.x + c * spacing;
           const d2 = (px - ctr.x) * (px - ctr.x) + dy2;
           if (d2 > r2) continue;
+          if (tm && !tm.isWalkableTile(Math.floor((px - camX) / tm.tilePx), Math.floor((py - camY) / tm.tilePx))) {
+            continue; // off the floor - don't light this cell
+          }
           const key = `${c},${r}`;
           const prev = best.get(key);
           if (prev === undefined || d2 < prev) best.set(key, d2);
@@ -742,19 +817,10 @@ export class Brush {
    *
    * @param glyphAST the parsed glyph (its ring/sigil centre seed the emitter)
    * @param ir the compiled spell driving the barrage
+   * @param group the sealed wrap + the shapes it encloses (the engine)
    */
-  startBarrage(glyphAST: GlyphAST, ir: SpellIR) {
-    const comp = analyzeComposition(this.strokes);
-    if (!comp.sealed || !comp.valid || !comp.wrap) {
-      // Defensive: a valid cast always has a clean wrap. If not, pulse and drop the
-      // pending composition without touching any other seal already casting.
-      this.pulseRing(glyphAST.ring);
-      this.strokes = [];
-      this.markDirty('grid', 'strokes');
-      return;
-    }
-
-    const wrapNodes = this.uniqueNodes(comp.wrap);
+  startBarrage(glyphAST: GlyphAST, ir: SpellIR, group: SealedGroup) {
+    const wrapNodes = this.uniqueNodes(group.wrap);
     const aim = { x: ir?.direction?.x ?? 0, y: ir?.direction?.y ?? 0 };
     const interval = Math.min(
       CAST_INTERVAL_MAX,
@@ -762,9 +828,9 @@ export class Brush {
     );
 
     this.barrages.push({
-      inner: comp.inner, // the engine - stays lit until the ring completes
+      inner: group.inner, // the engine - stays lit until the ring completes
       wrapNodes, // the full ring; nodes are never removed, only progressed over
-      wrapPoly: polygonFromLoop(comp.wrap), // footprint that blocks drawing over it
+      wrapPoly: polygonFromLoop(group.wrap), // footprint that blocks drawing over it
       fired: 0, // how many units (= ring segments lit) so far
       holdElapsed: 0, // time the completed ring has lingered, then faded
       // Emitter + wrap centre in the cast-FX local frame, so the barrage launches
@@ -782,11 +848,9 @@ export class Brush {
       elapsed: interval // fire the first node immediately
     });
 
-    // The sealed composition becomes a barrage; the pending draw area is freed.
-    this.strokes = [];
-    this.onSpell?.({ ast: null, ir: null, cast: false }); // ready to draw the next spell
+    // The sealed group becomes a barrage; the caller frees its strokes. A fresh
+    // activation ring punctuates each seal so concurrent casts are distinguishable.
     this.pulseRing(glyphAST.ring);
-    this.markDirty('grid', 'strokes', 'casts');
   }
 
   /** Advance every active barrage; fire a node each interval; retire completed ones. */
@@ -827,12 +891,10 @@ export class Brush {
     const unit: CastUnit = {
       directed: b.directed,
       origin: b.origin, // the sigil - where a projectile launches from
-      at, // the wrap node this unit consumed
-      // Undirected blast spot: tied to its node but pulled inward, inside the wrap.
-      inside: {
-        x: at.x + (b.centroid.x - at.x) * AREA_INSET,
-        y: at.y + (b.centroid.y - at.y) * AREA_INSET
-      },
+      at, // the wrap node this unit consumed (drives the wrap's purely-visual spark)
+      // Undirected damage emanates from the sigil itself, not the wrap: every
+      // unit detonates on the sigil centre, so the wrap ring is just animation.
+      inside: { x: b.origin.x, y: b.origin.y },
       aim: { x: b.aim.x / mag, y: b.aim.y / mag },
       ir: b.ir,
       element: b.ir?.element ?? 'fire',
@@ -872,7 +934,7 @@ export class Brush {
         durationMs: NODE_SPARK_MS
       }); // muzzle flash at the sigil
     } else {
-      // No aim: detonate inside the wrap, tied to this node but pulled inward.
+      // No aim: detonate on the sigil centre (unit.inside), not around the wrap.
       this.fxLayer.burst({
         x: unit.inside.x,
         y: unit.inside.y,

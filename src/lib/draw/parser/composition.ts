@@ -26,6 +26,12 @@ export type Composition =
   | { sealed: true; valid: false; wrap: Trace; reason: "overlap" }
   | { sealed: true; valid: true; wrap: Trace; inner: Trace[] };
 
+/** A clean, ready-to-read seal: a wrap and the shapes it encloses. */
+export interface SealedGroup {
+  wrap: Trace;
+  inner: Trace[];
+}
+
 function sameNode(a: GridNode, b: GridNode): boolean {
   return a.c === b.c && a.r === b.r;
 }
@@ -134,10 +140,61 @@ export function loopContainsNode(poly: Polygon, node: GridNode): boolean {
 }
 
 /**
- * Analyze accumulated strokes for a sealed composition.
+ * How a single candidate wrap sits against the other strokes:
+ *  - `inside`: strokes whose every node falls strictly inside the wrap polygon
+ *  - `straddles`: at least one stroke has some nodes inside and some not - it
+ *    crosses the wrap boundary, which is an overlap
+ * Strokes entirely outside the wrap are ignored: a wrap seals only what it
+ * encloses, leaving the rest for another wrap (or pending). This is what lets
+ * several independent spells be sealed on the grid at once.
+ */
+function partitionByWrap(poly: Polygon, others: Trace[]): { inside: Trace[]; straddles: boolean } {
+  const inside: Trace[] = [];
+  let straddles = false;
+  for (const s of others) {
+    let nIn = 0;
+    for (const n of s) {
+      if (pointInPolygon(n, poly)) nIn += 1;
+    }
+    if (nIn === s.length) {
+      inside.push(s);
+    } else if (nIn > 0) {
+      straddles = true; // partly in, partly out -> crosses the seal
+    }
+  }
+  return { inside, straddles };
+}
+
+/** Do a wrap's inner shapes touch its boundary, cross it, or touch each other? */
+function groupOverlaps(poly: Polygon, inner: Trace[]): boolean {
+  const wrapEdges = polygonEdges(poly);
+  for (const s of inner) {
+    if (s.some((n) => onPolygonBoundary(n, poly))) {
+      return true;
+    }
+    if (edgesOf(s).some(([a, b]) => wrapEdges.some(([c, d]) => segmentsCross(a, b, c, d)))) {
+      return true;
+    }
+  }
+  for (let i = 0; i < inner.length; i += 1) {
+    for (let j = i + 1; j < inner.length; j += 1) {
+      if (strokesOverlap(inner[i], inner[j])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Analyze accumulated strokes for a sealed composition. A wrap seals only the
+ * shapes it encloses; strokes outside it belong to another composition and are
+ * ignored here (see {@link findSealedGroups} for all seals at once).
  *
- * Returns one of:
- *  - { sealed: false }                          no enclosing wrap yet (pending)
+ * Returns the first clean seal if there is one, otherwise the first overlapping
+ * one (so a messy wrap still reports its error rather than being hidden by a
+ * clean wrap elsewhere):
+ *  - { sealed: false }                            no enclosing wrap yet (pending)
  *  - { sealed: true, valid: false, wrap, reason } a wrap, but shapes overlap
  *  - { sealed: true, valid: true, wrap, inner }   a clean composition, ready to read
  */
@@ -147,50 +204,62 @@ export function analyzeComposition(strokes: Trace[]): Composition {
     return { sealed: false };
   }
 
-  // The wrap is a closed stroke whose polygon contains every node of all others.
-  let wrap: Trace | null = null;
-  let wrapPoly: Polygon | null = null;
-  let inner: Trace[] | null = null;
+  let firstOverlap: Composition | null = null;
   for (let i = 0; i < valid.length; i += 1) {
     const poly = polygonOf(valid[i]);
     if (!poly) {
       continue;
     }
     const others = valid.filter((_, j) => j !== i);
-    if (others.length && others.every((s) => s.every((n) => pointInPolygon(n, poly)))) {
-      wrap = valid[i];
-      wrapPoly = poly;
-      inner = others;
-      break;
+    const { inside, straddles } = partitionByWrap(poly, others);
+    if (!inside.length && !straddles) {
+      continue; // this closed stroke encloses nothing - not a wrap (a sigil shape)
     }
-  }
-  if (!wrap || !wrapPoly || !inner) {
-    return { sealed: false };
-  }
-
-  // No overlap: inner shapes must not touch the wrap boundary, cross it, or touch
-  // each other.
-  const wrapEdges = polygonEdges(wrapPoly);
-  let overlap = false;
-  for (const s of inner) {
-    if (s.some((n) => onPolygonBoundary(n, wrapPoly))) {
-      overlap = true;
-    }
-    if (edgesOf(s).some(([a, b]) => wrapEdges.some(([c, d]) => segmentsCross(a, b, c, d)))) {
-      overlap = true;
-    }
-  }
-  for (let i = 0; i < inner.length && !overlap; i += 1) {
-    for (let j = i + 1; j < inner.length; j += 1) {
-      if (strokesOverlap(inner[i], inner[j])) {
-        overlap = true;
-        break;
+    if (straddles || groupOverlaps(poly, inside)) {
+      if (!firstOverlap) {
+        firstOverlap = { sealed: true, valid: false, wrap: valid[i], reason: "overlap" };
       }
+      continue; // keep looking - a clean wrap elsewhere still seals
+    }
+    return { sealed: true, valid: true, wrap: valid[i], inner: inside };
+  }
+  return firstOverlap ?? { sealed: false };
+}
+
+/**
+ * Every clean, non-overlapping seal on the grid at once, each a wrap plus the
+ * shapes it encloses. Disjoint - a stroke is claimed by at most one wrap (the
+ * first to enclose it). This is the multi-spell entry point: the brush fires one
+ * barrage per group, so several independent spells run concurrently. Overlapping
+ * (invalid) wraps are skipped here; {@link analyzeComposition} surfaces those for
+ * the live preview.
+ */
+export function findSealedGroups(strokes: Trace[]): SealedGroup[] {
+  const valid = strokes.filter((s) => Array.isArray(s) && s.length >= 2);
+  if (valid.length < 2) {
+    return [];
+  }
+  const groups: SealedGroup[] = [];
+  const claimed = new Set<Trace>();
+  for (let i = 0; i < valid.length; i += 1) {
+    const wrap = valid[i];
+    if (claimed.has(wrap)) {
+      continue;
+    }
+    const poly = polygonOf(wrap);
+    if (!poly) {
+      continue;
+    }
+    const others = valid.filter((s) => s !== wrap && !claimed.has(s));
+    const { inside, straddles } = partitionByWrap(poly, others);
+    if (!inside.length || straddles || groupOverlaps(poly, inside)) {
+      continue;
+    }
+    groups.push({ wrap, inner: inside });
+    claimed.add(wrap);
+    for (const s of inside) {
+      claimed.add(s);
     }
   }
-  if (overlap) {
-    return { sealed: true, valid: false, wrap, reason: "overlap" };
-  }
-
-  return { sealed: true, valid: true, wrap, inner };
+  return groups;
 }

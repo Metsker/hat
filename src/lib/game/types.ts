@@ -66,7 +66,7 @@ export interface CastUnit {
   origin: Point;
   /** The wrap node this unit consumed (its spot in the cast-FX frame). */
   at: Point;
-  /** Undirected blast spot: tied to its node but pulled inward, inside the wrap. */
+  /** Undirected blast spot: the sigil centre - damage emanates from the sigil, not the wrap. */
   inside: Point;
   /** Unit aim vector (zero-ish when undirected). */
   aim: Point;
