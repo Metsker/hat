@@ -8,6 +8,7 @@ function createGameState() {
   let kills = $state(0);
   let seconds = $state(0);
   let gameOver = $state(false);
+  let paused = $state(false);
   // Waves mode (unused by the other modes, which never set these): the current
   // wave number (0 before the first), whether a wave is in progress, how many
   // enemies of it are still alive, and the ms left on the between-waves
@@ -23,6 +24,7 @@ function createGameState() {
     get kills() { return kills; },
     get seconds() { return seconds; },
     get gameOver() { return gameOver; },
+    get paused() { return paused; },
     get wave() { return wave; },
     get waveActive() { return waveActive; },
     get waveEnemiesLeft() { return waveEnemiesLeft; },
@@ -41,6 +43,9 @@ function createGameState() {
     setGameOver(value: boolean) {
       gameOver = value;
     },
+    setPaused(value: boolean) {
+      paused = value;
+    },
     setWave(value: number) {
       wave = value;
     },
@@ -57,6 +62,7 @@ function createGameState() {
       kills = 0;
       seconds = 0;
       gameOver = false;
+      paused = false;
       wave = 0;
       waveActive = false;
       waveEnemiesLeft = 0;

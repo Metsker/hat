@@ -16,9 +16,12 @@
 
   interface Props {
     spell?: SpellResult | null;
+    // Drop the banner below the top-centre wave status (waves mode) so the two
+    // don't stack on the same spot.
+    offset?: boolean;
   }
 
-  let { spell = null }: Props = $props();
+  let { spell = null, offset = false }: Props = $props();
 
   let flash = $state<{ element: string } | null>(null); // shown briefly on a successful cast
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -107,7 +110,7 @@
   );
 </script>
 
-<div class="banner {fb.tone}" role="status" aria-live="polite">
+<div class="banner {fb.tone}" class:offset role="status" aria-live="polite">
   <div class="title">{fb.title}</div>
   <div class="detail">{fb.detail}</div>
 </div>
@@ -129,6 +132,10 @@
     font-family: system-ui, sans-serif;
     background: #1b1830ee;
     transition: border-color 120ms, background 120ms;
+  }
+  /* In waves mode the wave status owns the top-centre slot; sit below it. */
+  .banner.offset {
+    top: 82px;
   }
   .title {
     font-size: 15px;

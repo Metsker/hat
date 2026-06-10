@@ -13,7 +13,7 @@
   let { app = null, lastSpell = null }: Props = $props();
 
   let fps = $state(0);
-  let open = $state(true);
+  let open = $state(false); // start collapsed; expand with the header toggle
 
   $effect(() => {
     const a = app;

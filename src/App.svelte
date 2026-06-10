@@ -13,6 +13,7 @@
   import { registerElementBehaviors } from './lib/game/spellBehaviors.js';
   import { gameState } from './lib/game/gameState.svelte.js';
   import GameOver from './lib/ui/GameOver.svelte';
+  import Pause from './lib/ui/Pause.svelte';
   import arenaLevel from './lib/game/levels/arena.json';
   import { progression } from './lib/game/progression.svelte.js';
   import Hud from './lib/ui/Hud.svelte';
@@ -42,6 +43,26 @@
 
   let game: Game | null = null; // { world, enemies, brush } once booted, for restart()
 
+  /**
+   * Pause/resume the whole run by stopping the shared Pixi ticker - that one
+   * switch freezes World, Enemies, Brush, and the FX layer together, so the
+   * world holds exactly where it was. No-op once the witch has fallen (the
+   * game-over overlay owns the screen then).
+   */
+  function setPaused(next: boolean) {
+    if (!app || gameState.gameOver) return;
+    if (next === gameState.paused) return;
+    gameState.setPaused(next);
+    if (next) app.stop();
+    else app.start();
+  }
+
+  function onGlobalKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    setPaused(!gameState.paused);
+  }
+
   function restart() {
     if (!game || !game.world.tilemap) return; // tilemap is set at boot, before game exists
     game.enemies.reset();
@@ -54,6 +75,8 @@
     gameState.reset();
     gameState.setHp(game.world.player.hp, game.world.player.maxHp);
     game.mode?.reset?.(); // re-arm the mode (rewind waves / re-drop the dummy)
+    app?.start(); // restart may be invoked from the pause menu, which stopped the
+    // ticker; gameState.reset() cleared `paused`, so resume to match (no-op if running).
   }
 
   onMount(() => {
@@ -139,13 +162,16 @@
   });
 </script>
 
+<svelte:window onkeydown={onGlobalKey} />
+
 <main>
   <div class="stage" bind:this={stageEl}></div>
-  <FeedbackBanner spell={lastSpell} />
+  <FeedbackBanner spell={lastSpell} offset={modeId === 'waves'} />
   <Hud />
   {#if modeId === 'waves'}
     <WaveStatus />
   {/if}
+  <Pause onResume={() => setPaused(false)} onRestart={restart} />
   <GameOver onRestart={restart} />
   <Spellbook {dictionary} />
   {#if isDev}
