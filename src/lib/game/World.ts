@@ -1,5 +1,7 @@
-import { Application, Container, Graphics, Sprite, Texture, Ticker } from 'pixi.js';
+import { Application, Container, Ticker } from 'pixi.js';
+import type { Texture } from 'pixi.js';
 import { Player, PLAYER_RADIUS } from './Player.js';
+import { bakeLightTexture, LayeredLight } from './light.js';
 import type { Tilemap } from './Tilemap.js';
 import type { GameAssets } from './types.js';
 import type { Point } from '../draw/index.js';
@@ -38,15 +40,40 @@ const AMBIENT_GROUND = 0x845e80; // floor + walls multiplied to ~39%, faint blue
 const AMBIENT_ACTORS = 0xccc8da; // player + enemies dimmed just slightly (~81%)
 
 // The witch carries a soft light so she's never standing in total black. It's a
-// single additive Sprite on a baked radial-falloff texture, sitting just under
-// the actors (it lights the floor around her without washing out the sprites),
-// re-centred on her each frame with a gentle candle flicker. One light, additive,
-// no filter/render target - negligible cost.
+// LayeredLight (see light.ts): several additive copies of one baked radial
+// texture stacked into a bright core + soft halo - the same layered look as the
+// cast-node bloom. It sits just under the actors (lighting the floor around her
+// without washing out the sprites), re-centred on her each frame with a gentle
+// candle flicker. Additive, no filter/render target - negligible cost.
 const PLAYER_LIGHT_COLOR = 0xffd2a0; // warm candle amber
-const PLAYER_LIGHT_RADIUS = 200; // px; base radius of the lit pool (~4 tiles)
-const PLAYER_LIGHT_TEX_R = 128; // px; resolution the soft falloff is baked at
-const PLAYER_LIGHT_ALPHA = 0.34; // overall intensity (additive) - the main brightness lever
-const PLAYER_LIGHT_FLICKER = 0.05; // flicker depth as a fraction of alpha (subtle; 0 = steady)
+const PLAYER_LIGHT_RADIUS = 200; // px; radius of the lit pool (~4 tiles)
+const PLAYER_LIGHT_INTENSITY = 0.7; // overall brightness (container alpha) - the main lever
+const PLAYER_LIGHT_FLICKER = 0.05; // flicker depth as a fraction of intensity (subtle; 0 = steady)
+
+// Fire-lit floor decor throws the same layered glow as the witch's lantern, so
+// torches and candles actually push back the dark instead of being dim props.
+// Torches throw a wide, restless light; candles a small, gentle one. Keyed by
+// the *lit* dungeon-tileset indices - the unlit holders (92/94/96) stay dark.
+interface DecorLightSpec {
+  color: number;
+  radius: number;
+  intensity: number;
+  flicker: number;
+  /** Flame position within the tile cell, as fractions (0..1) from the top-left. */
+  fx: number;
+  fy: number;
+}
+const TORCH_LIGHT = { color: 0xffae5c, radius: 175, intensity: 0.85, flicker: 0.14 } as const;
+const CANDLE_LIGHT = { color: 0xffd2a0, radius: 115, intensity: 0.5, flicker: 0.09 } as const;
+// The flame is rarely at the tile centre - tile 91's sits in the left third, the
+// candles' near the top - so each light is offset to its flame (fx/fy measured
+// from the tileset art) instead of a single shared bias.
+const DECOR_LIGHTS = new Map<number, DecorLightSpec>([
+  [90, { ...TORCH_LIGHT, fx: 0.5, fy: 0.47 }],
+  [91, { ...TORCH_LIGHT, fx: 0.17, fy: 0.45 }],
+  [93, { ...CANDLE_LIGHT, fx: 0.52, fy: 0.26 }],
+  [95, { ...CANDLE_LIGHT, fx: 0.52, fy: 0.37 }]
+]);
 
 export class World {
   app: Application;
@@ -60,12 +87,13 @@ export class World {
   ground: Container;
   entities: Container;
   overlay: Container;
+  lights: Container;
   tilemap: Tilemap | null;
   player: Player;
-  playerLight: Sprite;
+  playerLight: LayeredLight;
+  decorLights: LayeredLight[];
   keys: { up: boolean; down: boolean; left: boolean; right: boolean };
   private _lightTexture: Texture;
-  private _lightFlicker: number;
   private _onKeyDown: (e: KeyboardEvent) => void;
   private _onKeyUp: (e: KeyboardEvent) => void;
   private _tick: (ticker: Ticker) => void;
@@ -98,12 +126,21 @@ export class World {
     this.camera.addChild(this.ground);
     this.cameraFront.addChild(this.entities, this.overlay);
 
-    // The witch's carried light: additive, at the back of cameraFront so it lights
-    // the dark floor around her but renders behind the actors (no sprite washout).
-    this.playerLight = this.makePlayerLight();
-    this._lightTexture = this.playerLight.texture; // baked here; destroyed in destroy()
-    this._lightFlicker = 0;
-    this.cameraFront.addChildAt(this.playerLight, 0);
+    // All lights live in one additive container at the back of cameraFront, so
+    // they brighten the dark floor but render behind the actors (no sprite
+    // washout). Every light shares this baked radial texture (we own it; freed
+    // in destroy()). The witch's carried lantern is the first light in.
+    this._lightTexture = bakeLightTexture(app.renderer);
+    this.lights = new Container();
+    this.cameraFront.addChildAt(this.lights, 0);
+    this.decorLights = [];
+    this.playerLight = new LayeredLight(this._lightTexture, {
+      color: PLAYER_LIGHT_COLOR,
+      radius: PLAYER_LIGHT_RADIUS,
+      intensity: PLAYER_LIGHT_INTENSITY,
+      flicker: PLAYER_LIGHT_FLICKER
+    });
+    this.lights.addChild(this.playerLight.container);
 
     this.tilemap = null; // set via setTilemap
 
@@ -130,10 +167,36 @@ export class World {
   setTilemap(tilemap: Tilemap) {
     this.tilemap = tilemap;
     this.ground.addChild(tilemap.container);
+    this.buildDecorLights(tilemap);
     const spawn = tilemap.spawnWorld();
     this.worldX = spawn.x;
     this.worldY = spawn.y;
     this.updateCamera();
+  }
+
+  /**
+   * Give every fire-lit decor tile (torch / candle) a static layered light at
+   * its flame. The decor sprites themselves live in the dimmed ground layer;
+   * their lights live up in the additive `lights` container, so they push real
+   * glow onto the surrounding floor. Phase-offset per cell so neighbouring
+   * flames flicker out of sync.
+   */
+  private buildDecorLights(tilemap: Tilemap) {
+    for (const light of this.decorLights) light.destroy();
+    this.decorLights.length = 0;
+    const tilePx = tilemap.tilePx;
+    for (const d of tilemap.level.decor ?? []) {
+      const spec = DECOR_LIGHTS.get(d.t);
+      if (!spec) continue;
+      const { fx, fy, ...lightOpts } = spec;
+      const light = new LayeredLight(this._lightTexture, {
+        ...lightOpts,
+        phase: (d.x * 131 + d.y * 197) % 1000
+      });
+      light.container.position.set((d.x + fx) * tilePx, (d.y + fy) * tilePx);
+      this.lights.addChild(light.container);
+      this.decorLights.push(light);
+    }
   }
 
   setKey(e: KeyboardEvent, down: boolean) {
@@ -186,40 +249,16 @@ export class World {
     this.player.update(ticker.deltaMS, this.moving);
     this.player.sprite.zIndex = this.worldY;
 
-    // Candle flicker: two slow, out-of-phase sines (no RNG) wobble the light's
-    // alpha a touch so the carried glow feels alive without pulsing distractingly.
-    this._lightFlicker += ticker.deltaMS;
-    const flick = 0.5 + 0.5 * Math.sin(this._lightFlicker * 0.011) * Math.cos(this._lightFlicker * 0.023);
-    this.playerLight.alpha = PLAYER_LIGHT_ALPHA * (1 - PLAYER_LIGHT_FLICKER + PLAYER_LIGHT_FLICKER * flick);
-  }
-
-  /** Bake the witch's soft radial light once and return an additive sprite for it. */
-  private makePlayerLight(): Sprite {
-    const r = PLAYER_LIGHT_TEX_R;
-    const g = new Graphics();
-    // Many concentric discs, large to small, each a faint fill that alpha-stacks
-    // toward the centre. With enough thin steps the overlaps blend into a smooth
-    // radial falloff (a soft pool of light), not the visible rings a few fat steps
-    // would leave. Baked once, so the step count is free.
-    const steps = 64;
-    for (let i = steps; i >= 1; i -= 1) {
-      g.circle(r, r, (r * i) / steps).fill({ color: 0xffffff, alpha: 0.03 });
-    }
-    const texture = this.app.renderer.generateTexture({ target: g, antialias: true });
-    g.destroy();
-    const s = new Sprite(texture);
-    s.anchor.set(0.5);
-    s.blendMode = 'add';
-    s.tint = PLAYER_LIGHT_COLOR;
-    s.scale.set(PLAYER_LIGHT_RADIUS / r);
-    return s;
+    // Wobble every flame's glow a touch so the lit world feels alive.
+    this.playerLight.update(ticker.deltaMS);
+    for (const light of this.decorLights) light.update(ticker.deltaMS);
   }
 
   /** Keep the witch centred on screen and scroll the world behind her. */
   updateCamera() {
     const { width, height } = this.app.screen;
     this.player.sprite.position.set(this.worldX, this.worldY);
-    this.playerLight.position.set(this.worldX, this.worldY); // the light rides with her
+    this.playerLight.container.position.set(this.worldX, this.worldY); // the light rides with her
     this.camera.position.set(width / 2 - this.worldX, height / 2 - this.worldY);
     this.cameraFront.position.copyFrom(this.camera.position); // front scrolls in lockstep
   }
@@ -230,7 +269,7 @@ export class World {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     this.camera.destroy({ children: true });
-    this.cameraFront.destroy({ children: true }); // destroys the light sprite, not its texture
-    this._lightTexture.destroy(true); // free the baked light texture we own
+    this.cameraFront.destroy({ children: true }); // destroys the light containers, not their shared texture
+    this._lightTexture.destroy(true); // free the baked light texture every light shared
   }
 }
