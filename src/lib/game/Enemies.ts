@@ -29,6 +29,8 @@ const HASH_CELL = 128; // px; spatial hash bucket size
 const FLOW_RECOMPUTE_MS = 450; // fallback recompute even when the player stays put
 const WALL_AVOID_MARGIN = 24; // px past the body radius at which a wall starts to repel
 const WALL_AVOID_WEIGHT = 1.4; // how hard wall repulsion bends the steering (vs the unit chase dir)
+const COLLISION_SCALE = 0.8; // body collision radius as a fraction of the visual radius (forgiving vs walls)
+const WALL_EJECT_SLACK = 1; // px past the wall face an unstick pushes to, so it clears the boundary (not just touches)
 
 // Difficulty ramp over a run. Drawing a glyph takes seconds of standing still,
 // so the opening is calm: a grace period, then a slow trickle that tightens.
@@ -277,6 +279,76 @@ export class Enemies {
     return { x: px * WALL_AVOID_WEIGHT, y: py * WALL_AVOID_WEIGHT };
   }
 
+  /**
+   * Push a body out of any solid tile its collision circle overlaps, along the
+   * shortest exit. moveCircle only *blocks* moves into walls; it never extracts
+   * a body that is already inside one (spawned clipping a wall, knocked into it,
+   * or fenced in by a raised rampart), so without this a seeker can stay wedged
+   * forever. Uses the same forgiving collision radius as moveCircle, so a crowd
+   * sliding along a wall - touching but not penetrating - is left untouched; it
+   * only fires on genuine penetration. Iterated a few times so a body in a
+   * corner (pushed by two walls at once) settles instead of ping-ponging.
+   */
+  resolveWalls(x: number, y: number, radius: number): Point {
+    const tm = this.tilemap;
+    if (!tm) return { x, y };
+    const t = tm.tilePx;
+    const r = radius * COLLISION_SCALE;
+    for (let iter = 0; iter < 4; iter += 1) {
+      const tx = Math.floor(x / t);
+      const ty = Math.floor(y / t);
+      // (a) Centre buried inside a solid tile (knocked deep in, etc.): the
+      // overlap method below has no exit direction here, so eject clear of the
+      // tile, then re-evaluate. Aim at the nearest face that opens onto floor -
+      // not just the geometrically nearest - so a 2-wide block or a border wall
+      // pushes the body *out* to open ground instead of into the next brick.
+      if (!tm.isWalkableTile(tx, ty)) {
+        const clear = r + WALL_EJECT_SLACK; // land a hair clear of the face, not exactly on it
+        // The four faces, each tagged: does it open onto floor, and is its
+        // neighbour even in-bounds? Prefer a face onto floor; else one that
+        // steps inward (in-bounds) so the next iteration finds floor; geometry
+        // only breaks ties. This keeps a corner from ejecting out of the map.
+        const faces = [
+          { d: x - tx * t, floor: tm.isWalkableTile(tx - 1, ty), inB: tx - 1 >= 0, apply: () => (x = tx * t - clear) },
+          { d: (tx + 1) * t - x, floor: tm.isWalkableTile(tx + 1, ty), inB: tx + 1 < tm.width, apply: () => (x = (tx + 1) * t + clear) },
+          { d: y - ty * t, floor: tm.isWalkableTile(tx, ty - 1), inB: ty - 1 >= 0, apply: () => (y = ty * t - clear) },
+          { d: (ty + 1) * t - y, floor: tm.isWalkableTile(tx, ty + 1), inB: ty + 1 < tm.height, apply: () => (y = (ty + 1) * t + clear) }
+        ];
+        type Face = (typeof faces)[number];
+        const nearest = (cands: Face[]): Face | null =>
+          cands.reduce<Face | null>((a, b) => (a === null || b.d < a.d ? b : a), null);
+        const best =
+          nearest(faces.filter((f) => f.floor)) ?? nearest(faces.filter((f) => f.inB)) ?? nearest(faces);
+        best?.apply();
+        continue;
+      }
+      // (b) Centre on floor but the body overlaps nearby walls: push out of each
+      // by its penetration depth, summed (a corner pushes from two tiles).
+      let pushX = 0;
+      let pushY = 0;
+      let hits = 0;
+      for (let gy = ty - 1; gy <= ty + 1; gy += 1) {
+        for (let gx = tx - 1; gx <= tx + 1; gx += 1) {
+          if (tm.isWalkableTile(gx, gy)) continue; // only solid tiles push
+          const nx = Math.max(gx * t, Math.min(x, (gx + 1) * t)); // nearest AABB point
+          const ny = Math.max(gy * t, Math.min(y, (gy + 1) * t));
+          const dx = x - nx;
+          const dy = y - ny;
+          const d = Math.hypot(dx, dy);
+          if (d >= r || d < 1e-6) continue; // clear, just touching, or degenerate
+          const pen = r + WALL_EJECT_SLACK - d; // clear the boundary by the slack, not just touch it
+          pushX += (dx / d) * pen;
+          pushY += (dy / d) * pen;
+          hits += 1;
+        }
+      }
+      if (hits === 0) break;
+      x += pushX;
+      y += pushY;
+    }
+    return { x, y };
+  }
+
   // --- spatial hash ----------------------------------------------------------
 
   rebuildHash() {
@@ -389,9 +461,12 @@ export class Enemies {
         e.y,
         move.dx + sep.x * SEPARATION_PUSH * dt * 0.1,
         move.dy + sep.y * SEPARATION_PUSH * dt * 0.1,
-        e.radius * 0.8 // slightly forgiving against walls so crowds don't wedge
+        e.radius * COLLISION_SCALE // slightly forgiving against walls so crowds don't wedge
       );
-      e.moveTo(next.x, next.y, dtMS);
+      // Hard-extract any body embedded in a wall (spawned clipping one, knocked
+      // into it, or fenced in by a freshly raised rampart) so it can never wedge.
+      const free = this.resolveWalls(next.x, next.y, e.radius);
+      e.moveTo(free.x, free.y, dtMS);
 
       // Contact damage: touching the witch bites her (her invulnerability
       // window throttles repeat hits). Harmless enemies (dummies) never bite.
