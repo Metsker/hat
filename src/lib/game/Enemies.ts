@@ -25,8 +25,10 @@ import type { Point } from '../draw/index.js';
 
 const SPAWN_MARGIN = 80; // px beyond the screen edge enemies appear at
 const SEPARATION_PUSH = 42; // px/s applied between overlapping neighbours
-const HASH_CELL = 64; // px; spatial hash bucket size
+const HASH_CELL = 128; // px; spatial hash bucket size
 const FLOW_RECOMPUTE_MS = 450; // fallback recompute even when the player stays put
+const WALL_AVOID_MARGIN = 24; // px past the body radius at which a wall starts to repel
+const WALL_AVOID_WEIGHT = 1.4; // how hard wall repulsion bends the steering (vs the unit chase dir)
 
 // Difficulty ramp over a run. Drawing a glyph takes seconds of standing still,
 // so the opening is calm: a grace period, then a slow trickle that tightens.
@@ -233,6 +235,48 @@ export class Enemies {
     return { x: dxp / distP, y: dyp / distP }; // unreachable pocket: push toward anyway
   }
 
+  /**
+   * A short-range push off nearby solid tiles, summed over the eight neighbours
+   * (and the enemy's own cell). The flow field routes by tile, ignoring the
+   * enemy's body, so a seeker on a clear-line or a corner tile can graze a wall
+   * and wedge there; folding this repulsion into the steering keeps bodies off
+   * the bricks so crowds slide along walls instead of sticking in them. Pushes
+   * away from the nearest point of each solid tile, stronger the closer; zero
+   * when no wall is within reach.
+   */
+  wallAvoidance(e: Enemy): Point {
+    const tm = this.tilemap;
+    if (!tm) return { x: 0, y: 0 };
+    const t = tm.tilePx;
+    const reach = e.radius + WALL_AVOID_MARGIN;
+    const tx = Math.floor(e.x / t);
+    const ty = Math.floor(e.y / t);
+    let px = 0;
+    let py = 0;
+    for (let gy = ty - 1; gy <= ty + 1; gy += 1) {
+      for (let gx = tx - 1; gx <= tx + 1; gx += 1) {
+        if (this.tilemap?.isWalkableTile(gx, gy)) continue; // only solid tiles repel
+        // Nearest point of the tile AABB to the enemy centre, then push away from it.
+        const nx = Math.max(gx * t, Math.min(e.x, (gx + 1) * t));
+        const ny = Math.max(gy * t, Math.min(e.y, (gy + 1) * t));
+        let dx = e.x - nx;
+        let dy = e.y - ny;
+        let d = Math.hypot(dx, dy);
+        if (d >= reach) continue;
+        if (d < 1e-3) {
+          // Centre sits on the tile edge: shove out along the line from its centre.
+          dx = e.x - (gx + 0.5) * t;
+          dy = e.y - (gy + 0.5) * t;
+          d = Math.hypot(dx, dy) || 1;
+        }
+        const strength = (reach - d) / reach; // 0 at the edge of reach, ->1 on contact
+        px += (dx / d) * strength;
+        py += (dy / d) * strength;
+      }
+    }
+    return { x: px * WALL_AVOID_WEIGHT, y: py * WALL_AVOID_WEIGHT };
+  }
+
   // --- spatial hash ----------------------------------------------------------
 
   rebuildHash() {
@@ -292,9 +336,14 @@ export class Enemies {
   update(ticker: Ticker) {
     if (this.paused) return;
     const dtMS = ticker.deltaMS;
-    this.elapsedMs += dtMS;
+    // Survived-time clock: stop the instant the witch falls. update() keeps
+    // running so the horde mills on under the game-over overlay, but the run's
+    // timer (HUD + game-over screen) freezes at the moment of death.
+    if (!this.world.player.dead) {
+      this.elapsedMs += dtMS;
+      gameState.setSeconds(Math.floor(this.elapsedMs / 1000));
+    }
     const sec = this.elapsedMs / 1000;
-    gameState.setSeconds(Math.floor(sec));
 
     // Spawning (off in the playground; stops once the player is down; horde stays).
     if (this.spawning && !this.world.player.dead) {
@@ -324,7 +373,14 @@ export class Enemies {
     const playerAlive = !this.world.player.dead;
     for (const e of this.list) {
       if (e.dying) continue;
-      const desired = this.steeringFor(e);
+      const chase = this.steeringFor(e);
+      // Bend the chase direction off any wall the body is grazing, so seekers
+      // slide along bricks instead of wedging into them.
+      const avoid = this.wallAvoidance(e);
+      const sx = chase.x + avoid.x;
+      const sy = chase.y + avoid.y;
+      const sm = Math.hypot(sx, sy);
+      const desired = sm > 1e-4 ? { x: sx / sm, y: sy / sm } : chase;
       const sep = this.separation(e);
       const move = e.steer(desired, dtMS, this.elapsedMs);
       const dt = dtMS / 1000;
