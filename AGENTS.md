@@ -5,6 +5,14 @@ layout, and the workspace [`../CLAUDE.md`](../CLAUDE.md) for the PixiJS-v8 and
 Playwright rules - **the `/pixijs` skill is mandatory before touching Pixi API**,
 for the main agent and every subagent.
 
+## Prototype direction
+
+This is a prototype, and the vision is intentionally still forming. Be
+creatively proactive: suggest mechanics, atmosphere, UI details, feedback loops,
+game-feel improvements, and thematic touches that seem useful, even if the user
+did not explicitly request them. Keep ideas sympathetic to the existing concept
+and scope, but do not treat the current design as fixed.
+
 ## TypeScript everywhere
 
 The whole `src/` tree is **TypeScript**: `.ts` modules and `.svelte` components
