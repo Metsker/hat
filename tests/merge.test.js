@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { addStroke, mergePath, pathsTouch, removeEdge } from "../src/lib/draw/grid/merge.js";
+import {
+  addStroke,
+  canAppendDrawingNode,
+  canAppendToCommittedTraces,
+  canAppendTraceNode,
+  isOpenTraceEndpoint,
+  mergePath,
+  pathsTouch,
+  removeEdge,
+  traceClosesAnyOpenTrace,
+  traceClosesOpenTrace,
+  uniqueTraceEdges,
+  uniqueTraceNodes,
+  traceIsClosed
+} from "../src/lib/draw/grid/merge.js";
 import { normalizedEdgeSet } from "../src/lib/draw/parser/shapeNormalizer.js";
 
 const n = (c, r) => ({ c, r });
@@ -50,6 +64,46 @@ test("re-tracing an edge is ignored (drawn over only once)", () => {
   const andBack = [n(2, 0), n(1, 0)];
   const merged = mergePath([there, andBack]);
   assert.deepEqual(edges(merged), edges([n(0, 0), n(2, 0)]));
+});
+
+test("display geometry ignores already painted nodes and edges", () => {
+  const scribble = [n(0, 0), n(1, 0), n(0, 0), n(1, 0), n(2, 0), n(1, 0)];
+  assert.deepEqual(uniqueTraceNodes([scribble]).map(key), ["0,0", "1,0", "2,0"]);
+  assert.deepEqual(
+    uniqueTraceEdges([scribble]).map(({ a, b }) => `${key(a)}|${key(b)}`),
+    ["0,0|1,0", "1,0|2,0"]
+  );
+});
+
+test("active traces reject already painted nodes before they enter the stroke", () => {
+  const open = [n(0, 0), n(1, 0), n(1, 1)];
+  assert.equal(canAppendTraceNode(open, n(1, 0)), false);
+  assert.equal(canAppendTraceNode(open, n(0, 0)), true); // closing the loop is the one legal revisit
+  const closed = [...open, n(0, 0)];
+  assert.equal(traceIsClosed(closed), true);
+  assert.equal(canAppendTraceNode(closed, n(0, 1)), false);
+});
+
+test("committed open endpoints stay available for extension", () => {
+  const open = [n(0, 0), n(1, 0), n(1, 1)];
+  const closed = [n(3, 0), n(4, 0), n(4, 1), n(3, 0)];
+  assert.equal(isOpenTraceEndpoint(open, n(0, 0)), true);
+  assert.equal(isOpenTraceEndpoint(open, n(1, 1)), true);
+  assert.equal(isOpenTraceEndpoint(open, n(1, 0)), false);
+  assert.equal(isOpenTraceEndpoint(closed, n(3, 0)), false);
+  assert.equal(canAppendToCommittedTraces([open], n(1, 1)), true);
+  assert.equal(canAppendToCommittedTraces([open], n(1, 0)), false);
+  assert.equal(canAppendToCommittedTraces([closed], n(3, 0)), false);
+  assert.equal(canAppendToCommittedTraces([open, closed], n(5, 5)), true);
+  assert.equal(traceClosesOpenTrace(open, [n(0, 0), n(1, 1)]), true);
+  assert.equal(traceClosesOpenTrace(open, [n(0, 0), n(2, 2)]), false);
+  assert.equal(traceClosesAnyOpenTrace([open, closed], [n(0, 0), n(1, 1)]), true);
+  assert.equal(canAppendDrawingNode([open], [], n(0, 0)), true);
+  assert.equal(canAppendDrawingNode([open], [n(0, 0), n(2, 0)], n(1, 1)), true);
+  assert.equal(canAppendDrawingNode([], [n(0, 0), n(2, 0), n(2, 1)], n(0, 0)), true);
+  assert.equal(canAppendDrawingNode([open], [n(0, 0), n(2, 0), n(2, 1)], n(0, 0)), false);
+  assert.equal(canAppendDrawingNode([open], [n(2, 2), n(1, 1)], n(3, 3)), false);
+  assert.equal(canAppendDrawingNode([open], [n(1, 1), n(2, 2)], n(3, 3)), true);
 });
 
 test("non-touching strokes stay separate shapes", () => {
@@ -104,6 +158,9 @@ test("cutting one edge of a closed loop opens it into a single path", () => {
   assert.equal(pieces.length, 1); // a cycle minus one edge is still connected
   assert.deepEqual(nodesOf(pieces), new Set(["0,0", "1,0", "1,1", "0,1"]));
   assert.deepEqual(edgeSetOf(pieces), new Set(["0,0|1,0", "0,1|1,1", "0,0|0,1"]));
+  assert.equal(canAppendToCommittedTraces(pieces, n(1, 0)), true);
+  assert.equal(canAppendToCommittedTraces(pieces, n(1, 1)), true);
+  assert.equal(traceClosesAnyOpenTrace(pieces, [n(1, 0), n(1, 1)]), true);
 });
 
 test("cutting an end edge drops the orphaned node", () => {

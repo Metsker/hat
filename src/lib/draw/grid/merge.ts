@@ -18,8 +18,19 @@ type Graph = Map<string, Set<string>>;
 /** Array-backed adjacency, so edges can be consumed during traversal. */
 type MutableGraph = Map<string, string[]>;
 
+export interface TraceEdge {
+  a: GridNode;
+  b: GridNode;
+}
+
 function nodeKey(n: GridNode): string {
   return `${n.c},${n.r}`;
+}
+
+function edgeKey(a: GridNode, b: GridNode): string {
+  const ak = nodeKey(a);
+  const bk = nodeKey(b);
+  return ak < bk ? `${ak}|${bk}` : `${bk}|${ak}`;
 }
 
 function fromKey(key: string): GridNode {
@@ -31,6 +42,121 @@ function fromKey(key: string): GridNode {
 export function pathsTouch(a: Trace, b: Trace): boolean {
   const set = new Set(a.map(nodeKey));
   return b.some((n) => set.has(nodeKey(n)));
+}
+
+export function traceContainsNode(path: Trace, node: GridNode): boolean {
+  const key = nodeKey(node);
+  return path.some((n) => nodeKey(n) === key);
+}
+
+export function traceIsClosed(path: Trace): boolean {
+  if (path.length < 4) return false;
+  return nodeKey(path[0]) === nodeKey(path[path.length - 1]);
+}
+
+export function isOpenTraceEndpoint(path: Trace, node: GridNode): boolean {
+  if (path.length === 0 || traceIsClosed(path)) return false;
+  const key = nodeKey(node);
+  return nodeKey(path[0]) === key || nodeKey(path[path.length - 1]) === key;
+}
+
+/**
+ * Whether a live stroke may add `node`. Re-entering a painted node is ignored;
+ * the only legal revisit is returning to the first node to close a 3+ node loop.
+ */
+export function canAppendTraceNode(path: Trace, node: GridNode): boolean {
+  const last = path[path.length - 1];
+  if (last && nodeKey(last) === nodeKey(node)) return false;
+  if (traceIsClosed(path)) return false;
+  if (path.length > 2 && nodeKey(path[0]) === nodeKey(node)) return true;
+  return !traceContainsNode(path, node);
+}
+
+/**
+ * Whether `node` may be used to attach to committed shapes. Open endpoints stay
+ * usable for extension or re-closing; internal nodes and closed shapes are paint.
+ */
+export function canAppendToCommittedTraces(paths: Trace[], node: GridNode): boolean {
+  for (const path of paths) {
+    if (!traceContainsNode(path, node)) continue;
+    if (!isOpenTraceEndpoint(path, node)) return false;
+  }
+  return true;
+}
+
+/**
+ * Full drawing admission rule for the active stroke + committed shapes. A
+ * committed open endpoint may anchor an extension, but once a live stroke
+ * arrives at an open endpoint, that drag is done; continuing would make a
+ * junction that cannot be represented as one mark.
+ */
+export function canAppendDrawingNode(committed: Trace[], active: Trace, node: GridNode): boolean {
+  if (traceDetachesDrawingPointer(committed, active)) return false;
+  if (!canAppendTraceNode(active, node)) return false;
+  const closingActiveLoop =
+    active.length > 2 && active.length > 0 && nodeKey(active[0]) === nodeKey(node);
+  if (closingActiveLoop && committed.some((path) => traceContainsNode(path, node))) return false;
+  return canAppendToCommittedTraces(committed, node);
+}
+
+export function traceClosesOpenTrace(path: Trace, connector: Trace): boolean {
+  if (traceIsClosed(path) || connector.length < 2) return false;
+  const first = connector[0];
+  const last = connector[connector.length - 1];
+  if (nodeKey(first) === nodeKey(last)) return false;
+  return isOpenTraceEndpoint(path, first) && isOpenTraceEndpoint(path, last);
+}
+
+export function traceClosesAnyOpenTrace(paths: Trace[], connector: Trace): boolean {
+  return paths.some((path) => traceClosesOpenTrace(path, connector));
+}
+
+export function traceEndsAtOpenTraceEndpoint(paths: Trace[], connector: Trace): boolean {
+  if (connector.length < 2) return false;
+  const last = connector[connector.length - 1];
+  return paths.some((path) => isOpenTraceEndpoint(path, last));
+}
+
+export function traceDetachesDrawingPointer(paths: Trace[], connector: Trace): boolean {
+  return traceIsClosed(connector) || traceEndsAtOpenTraceEndpoint(paths, connector);
+}
+
+/** Unique nodes from traces in first-painted order, for display and resource counts. */
+export function uniqueTraceNodes(paths: Trace[]): GridNode[] {
+  const seen = new Set<string>();
+  const nodes: GridNode[] = [];
+  for (const path of paths) {
+    for (const node of path) {
+      const key = nodeKey(node);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      nodes.push(node);
+    }
+  }
+  return nodes;
+}
+
+/**
+ * Unique undirected edges from traces in first-painted order. Re-tracing an edge
+ * in either direction keeps the recognizer's path intact but draws that link once.
+ */
+export function uniqueTraceEdges(paths: Trace[]): TraceEdge[] {
+  const seen = new Set<string>();
+  const edges: TraceEdge[] = [];
+  for (const path of paths) {
+    for (let i = 1; i < path.length; i += 1) {
+      const a = path[i - 1];
+      const b = path[i];
+      const ak = nodeKey(a);
+      const bk = nodeKey(b);
+      if (ak === bk) continue;
+      const key = edgeKey(a, b);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      edges.push({ a, b });
+    }
+  }
+  return edges;
 }
 
 /**

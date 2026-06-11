@@ -2,7 +2,16 @@ import { Application, Container, Graphics, Ticker, UPDATE_PRIORITY } from 'pixi.
 import { classifyPattern } from '../draw/parser/patternClassifier.js';
 import { compileSpell } from '../draw/compiler/spellBuilder.js';
 import { snapToGrid } from '../draw/grid/lattice.js';
-import { addStroke, removeEdge } from '../draw/grid/merge.js';
+import {
+  addStroke,
+  canAppendDrawingNode,
+  removeEdge,
+  traceClosesAnyOpenTrace,
+  traceDetachesDrawingPointer,
+  traceIsClosed,
+  uniqueTraceEdges,
+  uniqueTraceNodes
+} from '../draw/grid/merge.js';
 import { findSealedGroups, polygonFromLoop, loopContainsNode } from '../draw/parser/composition.js';
 import { CONFIG } from '../draw/config.js';
 import { FxLayer } from './fx/FxLayer.js';
@@ -111,6 +120,8 @@ const CAST_FADE_MS = 520; // then the whole seal fades out over this long before
 const AREA_BLAST_MS = 320; // undirected in-area explosion fade
 const AREA_BLAST_SCALE = 2.3; // bigger than a projectile orb - it's an area hit
 const NODE_SPARK_MS = 260; // the little flash as a consumed wrap node winks out
+const CONNECT_FEEDBACK_MS = 240; // pulse when a new stroke touches existing ink
+const CONNECT_FEEDBACK_COLOR = 0x86e6bd;
 const WRAP_BURST_MOD = 'wrapBurst';
 const WRAP_BURST_NODES_PER_FRAME = 1; // spread hidden full-ring cast work across frames
 
@@ -531,26 +542,53 @@ export class Brush {
     return true;
   }
 
+  private detachDrawingPointer() {
+    this.tip = null;
+    this.world?.player.setCasting(null);
+  }
+
   /**
    * Feed one screen-space drag sample into the active stroke. Incremental: only
    * the new sample is snapped (the path so far is already in `visited`), so a
    * long drag costs the same per event as a short one.
    */
   appendSample(x: number, y: number) {
+    if (traceDetachesDrawingPointer(this.strokes, this.visited)) {
+      this.detachDrawingPointer();
+      return;
+    }
     const p = this.worldPoint(x, y);
-    this.tip = p;
     const { c, r, position } = snapToGrid(p, WORLD_ORIGIN, this.spacing);
-    if (Math.hypot(p.x - position.x, p.y - position.y) > CONFIG.grid.snapRadiusPx) return;
+    if (Math.hypot(p.x - position.x, p.y - position.y) > CONFIG.grid.snapRadiusPx) {
+      this.tip = p;
+      return;
+    }
+    // Rejected snapped nodes still move the free cursor preview. They just do
+    // not enter the active trace.
+    this.tip = p;
     const last = this.visited[this.visited.length - 1];
-    if (last && last.c === c && last.r === r) return;
-    if (this.barrages.length && this.isBlocked({ c, r })) return;
-    if (!this.nodeOnFloor({ c, r })) return; // floor tiles only - no drawing on walls or void
-    if (last && !this.linkOnFloor(last, { c, r })) return; // and the link to it can't cross a wall
+    const node = { c, r };
+    if (!canAppendDrawingNode(this.strokes, this.visited, node)) {
+      return;
+    }
+    if (this.barrages.length && this.isBlocked(node)) {
+      return;
+    }
+    // Floor tiles only - no drawing on walls or void.
+    if (!this.nodeOnFloor(node)) {
+      return;
+    }
+    // The link to the new node cannot cross a wall.
+    if (last && !this.linkOnFloor(last, node)) {
+      return;
+    }
     // Mana: a fresh node binds one mana - refuse to extend the drag past capacity.
-    // A node already bound (re-traced into an existing shape) costs nothing, so
-    // merging strokes never blocks even when the budget is otherwise full.
-    if (this.manaLimited && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) return;
-    this.visited.push({ c, r });
+    // Closing the current loop returns to its first node and costs nothing.
+    if (this.manaLimited && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) {
+      return;
+    }
+    this.visited.push(node);
+    if (traceDetachesDrawingPointer(this.strokes, this.visited)) this.detachDrawingPointer();
   }
 
   /**
@@ -587,7 +625,7 @@ export class Brush {
     return seen.size;
   }
 
-  /** Is node (c, r) already bound - in a pending shape or the live drag? Re-tracing it is free. */
+  /** Is node (c, r) already bound - in a pending shape or the live drag? */
   private isNodeBound(c: number, r: number): boolean {
     for (const stroke of this.strokes) for (const n of stroke) if (n.c === c && n.r === r) return true;
     for (const n of this.visited) if (n.c === c && n.r === r) return true;
@@ -657,9 +695,14 @@ export class Brush {
       this.tip = null;
       this.world?.player.setCasting(null); // drop the channelling pose
       if (this.visited.length >= 2) {
+        const drawn = this.visited;
+        const connectionNode = this.connectionFeedbackNode(this.strokes, drawn);
+        const closeNode = this.closeFeedbackNode(this.strokes, drawn);
         // Fold the drag into the composition: shapes it touches merge into one,
         // and every node/edge it shares is kept only once (drawn over only once).
-        this.strokes = addStroke(this.strokes, this.visited);
+        this.strokes = addStroke(this.strokes, drawn);
+        const feedbackNode = closeNode ?? connectionNode;
+        if (feedbackNode) this.playConnectionFeedback(feedbackNode);
       }
       this.visited = [];
       this.recompute();
@@ -670,6 +713,45 @@ export class Brush {
       this.world?.player.setCasting(null); // drop the scrubbing pose
       this.recompute();
     }
+  }
+
+  private gridNodeKey(node: GridNode): string {
+    return `${node.c},${node.r}`;
+  }
+
+  private strokesContainingNode(strokes: Trace[], node: GridNode): Trace[] {
+    const key = this.gridNodeKey(node);
+    return strokes.filter((stroke) => stroke.some((n) => this.gridNodeKey(n) === key));
+  }
+
+  private connectionFeedbackNode(strokes: Trace[], drawn: Trace): GridNode | null {
+    const first = drawn[0];
+    const last = drawn[drawn.length - 1];
+    if (!first || !last) return null;
+
+    const startStrokes = this.strokesContainingNode(strokes, first);
+    const releaseStrokes = this.strokesContainingNode(strokes, last);
+    if (!releaseStrokes.length) return null;
+    if (!startStrokes.length) return last;
+
+    return releaseStrokes.some((stroke) => !startStrokes.includes(stroke)) ? last : null;
+  }
+
+  private closeFeedbackNode(strokes: Trace[], drawn: Trace): GridNode | null {
+    const last = drawn[drawn.length - 1];
+    if (!last) return null;
+    return traceIsClosed(drawn) || traceClosesAnyOpenTrace(strokes, drawn) ? last : null;
+  }
+
+  private playConnectionFeedback(node: GridNode) {
+    const p = this.fxLocal(this.nodePx(node.c, node.r));
+    this.fxLayer.burst({
+      x: p.x,
+      y: p.y,
+      color: CONNECT_FEEDBACK_COLOR,
+      radius: NODE_RADIUS * 1.6,
+      durationMs: CONNECT_FEEDBACK_MS
+    });
   }
 
   /**
@@ -956,10 +1038,13 @@ export class Brush {
     glow.clear();
 
     const paths = this.visited.length ? [...this.strokes, this.visited] : this.strokes;
+    const nodes = uniqueTraceNodes(paths);
+    const edges = uniqueTraceEdges(paths);
+    const edgePaths = edges.map(({ a, b }) => [a, b]);
 
     // Bloom first, beneath the crisp ink: every link and lit node emits soft light.
-    this.glowPolylines(glow, paths, INK_COLOR, false, 1);
-    this.glowNodes(glow, paths.flat(), INK_COLOR, 1);
+    this.glowPolylines(glow, edgePaths, INK_COLOR, false, 1);
+    this.glowNodes(glow, nodes, INK_COLOR, 1);
     // Live pointer position while dragging (null when idle/erasing). Stored in world
     // space, so project it back to the screen for drawing.
     const tip =
@@ -967,17 +1052,14 @@ export class Brush {
         ? { x: this.anchor.x + this.tip.x, y: this.anchor.y + this.tip.y }
         : null;
 
-    for (const path of paths) {
-      if (path.length >= 2) {
-        const first = this.nodePx(path[0].c, path[0].r);
-        link.moveTo(first.x, first.y);
-        for (let i = 1; i < path.length; i++) {
-          const p = this.nodePx(path[i].c, path[i].r);
-          link.lineTo(p.x, p.y);
-        }
-      }
+    for (const { a, b } of edges) {
+      const pa = this.nodePx(a.c, a.r);
+      const pb = this.nodePx(b.c, b.r);
+      link.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y);
     }
-    link.stroke({ width: LINK_WIDTH, color: INK_COLOR, cap: 'round', join: 'round', alpha: 0.95 });
+    if (edges.length) {
+      link.stroke({ width: LINK_WIDTH, color: INK_COLOR, cap: 'round', join: 'round', alpha: 0.95 });
+    }
 
     // Leader from the last snapped node out to the live tip, so the tip stays
     // visible in the gap before the pointer snaps onto the next node.
@@ -990,12 +1072,10 @@ export class Brush {
         .stroke({ width: LINK_WIDTH, color: INK_COLOR, cap: 'round', alpha: 0.45 });
     }
 
-    for (const path of paths) {
-      for (const n of path) {
-        const p = this.nodePx(n.c, n.r);
-        lit.circle(p.x, p.y, NODE_HIT_RADIUS).fill({ color: INK_COLOR, alpha: 0.16 });
-        lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: INK_COLOR, alpha: 0.95 });
-      }
+    for (const n of nodes) {
+      const p = this.nodePx(n.c, n.r);
+      lit.circle(p.x, p.y, NODE_HIT_RADIUS).fill({ color: INK_COLOR, alpha: 0.16 });
+      lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: INK_COLOR, alpha: 0.95 });
     }
 
     // A marker on the live pointer itself, shown even before it reaches a node.
