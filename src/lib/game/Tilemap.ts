@@ -6,6 +6,33 @@ import type { World } from './World.js';
 import type { Enemies } from './Enemies.js';
 
 const WALL_HP = 10; // spell damage a brick wall soaks before it shatters into floor
+const RAMPART_HP = WALL_HP; // earth ramparts break like regular walls
+
+interface Rampart {
+  sprite: Sprite;
+  blocksPlayer: boolean;
+  hp: number;
+  ownerCastIds: Set<number>;
+  enemyPassThroughIds: Set<number>;
+}
+
+export interface RaiseWallResult {
+  created: boolean;
+}
+
+interface RaiseWallOptions {
+  world?: World | null;
+  enemies?: Enemies | null;
+  allowPlayerOverlap?: boolean;
+  allowEnemyOverlap?: boolean;
+  blocksPlayer?: boolean;
+  ownerCastId?: number;
+}
+
+interface SolidCircleOptions {
+  ignorePlayerPassableRamparts?: boolean;
+  ignoreEnemyPassableRampartsForId?: number;
+}
 
 /** Lerp white -> cracked dark brick as a wall's hp fraction falls toward 0. */
 function crackTint(frac: number): number {
@@ -46,7 +73,7 @@ export class Tilemap {
   /** The char grid as rows of single-char strings. */
   grid: string[][];
   /** tileIndex -> rampart rock (earth walls). */
-  private _ramparts: Map<number, Sprite>;
+  private _ramparts: Map<number, Rampart>;
   /** tileIndex -> brick wall sprite (for damage tint + removal). */
   private _wallSprites: Map<number, Sprite>;
   /** tileIndex -> remaining wall hp (absent = full). */
@@ -117,12 +144,25 @@ export class Tilemap {
     return this.solid[i] === 0 && !this._ramparts.has(i);
   }
 
+  /** Does tile (tx, ty) currently hold an earth rampart? */
+  hasRampart(tx: number, ty: number): boolean {
+    if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
+    return this._ramparts.has(ty * this.width + tx);
+  }
+
+  /** Can the enemy flow field seed from this tile even if a self-cast rampart occupies it? */
+  isFlowSeedTile(tx: number, ty: number): boolean {
+    if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
+    const i = ty * this.width + tx;
+    return this.solid[i] === 0 && !this._ramparts.get(i)?.blocksPlayer;
+  }
+
   /**
-   * Spend spell damage on every breakable brick wall ('#') whose tile overlaps
-   * the circle. Each wall soaks WALL_HP, darkening as it cracks; at zero it
-   * turns to open floor (walkable, repathable). Void and earth ramparts are
-   * left alone. Returns the world-centre points of the tiles that shattered, so
-   * the caller can spawn debris there.
+   * Spend spell damage on every breakable brick wall ('#') or earth rampart
+   * whose tile overlaps the circle. Each soaks HP, darkening as it cracks.
+   * Bricks turn to open floor; ramparts crumble away. Void is left alone.
+   * Returns the world-centre points of the tiles that broke, so the caller can
+   * spawn debris there.
    */
   damageWallsInCircle(x: number, y: number, radius: number, amount: number): Point[] {
     const t = this.tilePx;
@@ -134,17 +174,32 @@ export class Tilemap {
     for (let ty = ty0; ty <= ty1; ty += 1) {
       for (let tx = tx0; tx <= tx1; tx += 1) {
         if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) continue;
-        if (this.grid[ty][tx] !== '#') continue; // only brick walls break
         // Circle vs tile AABB: nearest point of the cell to the circle centre.
         const nx = Math.max(tx * t, Math.min(x, (tx + 1) * t));
         const ny = Math.max(ty * t, Math.min(y, (ty + 1) * t));
         const dx = x - nx;
         const dy = y - ny;
         if (dx * dx + dy * dy > radius * radius) continue;
-        if (this.damageWallTile(tx, ty, amount)) broken.push({ x: (tx + 0.5) * t, y: (ty + 0.5) * t });
+        if (this.damageRampartTile(tx, ty, amount) || this.damageWallTile(tx, ty, amount)) {
+          broken.push({ x: (tx + 0.5) * t, y: (ty + 0.5) * t });
+        }
       }
     }
     return broken;
+  }
+
+  /** Wear down one earth rampart tile. Returns true if it crumbled. */
+  damageRampartTile(tx: number, ty: number, amount: number): boolean {
+    const i = ty * this.width + tx;
+    const rampart = this._ramparts.get(i);
+    if (!rampart) return false;
+    rampart.hp -= amount;
+    if (rampart.hp <= 0) {
+      this.removeRampart(i);
+      return true;
+    }
+    rampart.sprite.tint = crackTint(rampart.hp / RAMPART_HP);
+    return false;
   }
 
   /** Wear down one brick wall tile; break it at zero hp. Returns true if it broke. */
@@ -197,47 +252,159 @@ export class Tilemap {
   /**
    * Raise a temporary stone rampart on a floor tile (the earth seal's wall).
    * It becomes solid to movement and pathfinding until lowerWall(). Refuses
-   * tiles that are already blocked or currently occupied by the witch or an
-   * enemy (nothing gets entombed). Returns whether the wall went up.
+   * tiles that are blocked or currently occupied by the witch or an enemy
+   * (unless self-cast explicitly allows the witch overlap). Returns whether the
+   * wall was newly created or an existing rampart took another cast owner.
    */
   raiseWall(
     tx: number,
     ty: number,
-    { world = null, enemies = null }: { world?: World | null; enemies?: Enemies | null } = {}
-  ): boolean {
-    if (!this.isWalkableTile(tx, ty)) return false;
+    {
+      world = null,
+      enemies = null,
+      allowPlayerOverlap = false,
+      allowEnemyOverlap = false,
+      blocksPlayer = true,
+      ownerCastId
+    }: RaiseWallOptions = {}
+  ): RaiseWallResult | null {
+    if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return null;
+    const i = ty * this.width + tx;
+    const existing = this._ramparts.get(i);
+    if (existing) {
+      existing.blocksPlayer = existing.blocksPlayer && blocksPlayer;
+      if (ownerCastId !== undefined) existing.ownerCastIds.add(ownerCastId);
+      if (allowEnemyOverlap && enemies) {
+        for (const id of this.overlappingEnemyIds(tx, ty, enemies)) existing.enemyPassThroughIds.add(id);
+      }
+      return { created: false };
+    }
+    if (this.solid[i] !== 0) return null;
     const cx = (tx + 0.5) * this.tilePx;
     const cy = (ty + 0.5) * this.tilePx;
     const clearance = this.tilePx / 2 + 14;
-    if (world && Math.abs(world.worldX - cx) < clearance && Math.abs(world.worldY - cy) < clearance) {
-      return false;
+    if (
+      !allowPlayerOverlap &&
+      world &&
+      Math.abs(world.worldX - cx) < clearance &&
+      Math.abs(world.worldY - cy) < clearance
+    ) {
+      return null;
     }
-    if (enemies) {
-      let occupied = false;
-      enemies.queryCircle(cx, cy, clearance, () => {
-        occupied = true;
-      });
-      if (occupied) return false;
-    }
+    const enemyPassThroughIds = enemies ? this.overlappingEnemyIds(tx, ty, enemies) : [];
+    if (!allowEnemyOverlap && enemyPassThroughIds.length) return null;
     const rock = new Sprite(this.tiles[49]); // the stacked-rocks tile
     rock.scale.set(this.level.scale);
     rock.position.set(tx * this.tilePx, ty * this.tilePx);
     this.container.addChild(rock);
-    this._ramparts.set(ty * this.width + tx, rock);
-    return true;
+    const ownerCastIds = new Set<number>();
+    if (ownerCastId !== undefined) ownerCastIds.add(ownerCastId);
+    this._ramparts.set(i, {
+      sprite: rock,
+      blocksPlayer,
+      hp: RAMPART_HP,
+      ownerCastIds,
+      enemyPassThroughIds: new Set(enemyPassThroughIds)
+    });
+    return { created: true };
   }
 
   /** Crumble a rampart raised by raiseWall. */
   lowerWall(tx: number, ty: number) {
-    const i = ty * this.width + tx;
-    const rock = this._ramparts.get(i);
-    if (!rock) return;
+    this.removeRampart(ty * this.width + tx);
+  }
+
+  /** Crumble every rampart owned only by a completed cast; shared ramparts survive until every owner completes. */
+  lowerRampartsForOwner(ownerCastId: number) {
+    const toRemove: number[] = [];
+    for (const [i, rampart] of this._ramparts) {
+      if (!rampart.ownerCastIds.delete(ownerCastId)) continue;
+      if (rampart.ownerCastIds.size === 0) toRemove.push(i);
+    }
+    for (const i of toRemove) this.removeRampart(i);
+  }
+
+  /**
+   * Self-cast ramparts start player-passable so the witch is not entombed. Once
+   * her collision circle fully clears a rampart tile, that tile becomes solid to
+   * her too.
+   */
+  armPlayerPassableRampartsClearOf(x: number, y: number, radius: number) {
+    for (const [i, rampart] of this._ramparts) {
+      if (rampart.blocksPlayer) continue;
+      const tx = i % this.width;
+      const ty = (i / this.width) | 0;
+      if (!this.circleOverlapsTile(x, y, radius, tx, ty)) {
+        rampart.blocksPlayer = true;
+      }
+    }
+  }
+
+  /**
+   * Enemies that were inside a newly raised rampart can pass through that one
+   * tile until their collision circle leaves it; after that it is a normal wall
+   * for them too.
+   */
+  armEnemyPassableRampartsClearOf(enemyId: number, x: number, y: number, radius: number) {
+    for (const [i, rampart] of this._ramparts) {
+      if (!rampart.enemyPassThroughIds.has(enemyId)) continue;
+      const tx = i % this.width;
+      const ty = (i / this.width) | 0;
+      if (!this.circleOverlapsTile(x, y, radius, tx, ty)) {
+        rampart.enemyPassThroughIds.delete(enemyId);
+      }
+    }
+  }
+
+  private removeRampart(i: number) {
+    const rampart = this._ramparts.get(i);
+    if (!rampart) return;
     this._ramparts.delete(i);
-    rock.destroy();
+    rampart.sprite.destroy();
+  }
+
+  private circleOverlapsTile(x: number, y: number, radius: number, tx: number, ty: number): boolean {
+    const t = this.tilePx;
+    const nx = Math.max(tx * t, Math.min(x, (tx + 1) * t));
+    const ny = Math.max(ty * t, Math.min(y, (ty + 1) * t));
+    const dx = x - nx;
+    const dy = y - ny;
+    return dx * dx + dy * dy < radius * radius;
+  }
+
+  isSolidTile(
+    tx: number,
+    ty: number,
+    { ignorePlayerPassableRamparts = false, ignoreEnemyPassableRampartsForId }: SolidCircleOptions = {}
+  ): boolean {
+    if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return true;
+    const i = ty * this.width + tx;
+    if (this.solid[i] !== 0) return true;
+    const rampart = this._ramparts.get(i);
+    if (!rampart) return false;
+    if (ignorePlayerPassableRamparts && !rampart.blocksPlayer) return false;
+    if (
+      ignoreEnemyPassableRampartsForId !== undefined &&
+      rampart.enemyPassThroughIds.has(ignoreEnemyPassableRampartsForId)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private overlappingEnemyIds(tx: number, ty: number, enemies: Enemies): number[] {
+    const ids: number[] = [];
+    const cx = (tx + 0.5) * this.tilePx;
+    const cy = (ty + 0.5) * this.tilePx;
+    const clearance = (Math.SQRT2 * this.tilePx) / 2;
+    enemies.queryCircle(cx, cy, clearance, (enemy) => {
+      if (this.circleOverlapsTile(enemy.x, enemy.y, enemy.radius, tx, ty)) ids.push(enemy.id);
+    });
+    return ids;
   }
 
   /** Does a circle at world (x, y) with `radius` overlap any solid tile? */
-  isSolidCircle(x: number, y: number, radius: number): boolean {
+  isSolidCircle(x: number, y: number, radius: number, options: SolidCircleOptions = {}): boolean {
     const t = this.tilePx;
     const tx0 = Math.floor((x - radius) / t);
     const tx1 = Math.floor((x + radius) / t);
@@ -245,13 +412,8 @@ export class Tilemap {
     const ty1 = Math.floor((y + radius) / t);
     for (let ty = ty0; ty <= ty1; ty += 1) {
       for (let tx = tx0; tx <= tx1; tx += 1) {
-        if (this.isWalkableTile(tx, ty)) continue;
-        // Nearest point of the tile AABB to the circle centre.
-        const nx = Math.max(tx * t, Math.min(x, (tx + 1) * t));
-        const ny = Math.max(ty * t, Math.min(y, (ty + 1) * t));
-        const dx = x - nx;
-        const dy = y - ny;
-        if (dx * dx + dy * dy < radius * radius) return true;
+        if (!this.isSolidTile(tx, ty, options)) continue;
+        if (this.circleOverlapsTile(x, y, radius, tx, ty)) return true;
       }
     }
     return false;

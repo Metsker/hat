@@ -64,21 +64,25 @@ group and consuming just those strokes, so unwrapped shapes stay pending.
 
 **Sigils (5):** `fire` △, `water` ▽, `wind-directs-air` (N/zigzag), `earth`
 (square), `light` (diamond). Each sets an element + semantic deltas.
-**Signs (15):** 8 direction signs - the cardinal chevrons `aim-n` ^, `aim-e` >,
+**Signs (18):** 8 direction signs - the cardinal chevrons `aim-n` ^, `aim-e` >,
 `aim-s` v, `aim-w` < and the diagonal corner-brackets `aim-ne`/`aim-nw`/`aim-se`/
 `aim-sw` - each `manifestation: "projectile"` with `directionMode: "position"` and a
 fixed `directionAngleDeg` that aims the spell (the aim is intrinsic to the shape's
 orientation, since recognition isn't rotation-invariant). Fire + a direction sign =
 a fireball flying that way.
 
-The other 7 are pure modifiers (`directionMode: "none"`): the speed pair
+The other 10 are pure modifiers (`directionMode: "none"`): the speed pair
 `hasten`/`slow` (each multiplies the barrage interval via `castIntervalScale`,
 stacking), and 5 behavior signs whose numeric knobs under `semantic.mods` are
 summed key-wise into `ir.mods` - `split` (M; extra fanned bolts), `pierce` (T;
 bolts punch through), `echo` (staircase; the unit replays), `seek` (hook; bolts
 home onto the nearest enemy), `orbit` (plus; units become motes circling the
-caster). A new sign authored in the editor with a fresh `mods` key reaches the
-game's effect behaviors (src/lib/game/spellBehaviors.ts) without compiler
+caster), plus `origin-wrap` and `origin-player` (additional spell origins; they
+do not replace the default sigil origin and duplicate origin signs do not stack
+at runtime), and `wrap-burst` (resolves wrap-node cast work one node per frame
+while visible wrap progress and cleanup timing stay normal; it does not choose
+an origin). A new sign authored in the editor with a fresh `mods` key reaches
+the game's effect behaviors (src/lib/game/spellBehaviors.ts) without compiler
 changes. Signs stack onto any sigil; sigils never combine with each other.
 
 Each `nodePattern` is a minimal corner polygon in grid coordinates `[[c,r], ...]`.

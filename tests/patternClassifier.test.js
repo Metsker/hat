@@ -211,3 +211,33 @@ test("mod signs are pure modifiers: they do not aim the spell", () => {
   assert.equal(ir.mods.seek, 1);
   assert.equal(Math.hypot(ir.direction.x, ir.direction.y), 0);
 });
+
+test("origin signs compile as pure origin modifiers", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const originWrap = place(sign("origin-wrap").nodePattern, 5, 1);
+  const originPlayer = place(sign("origin-player").nodePattern, 1, 5);
+  const { glyphAST, ir } = compile([fire, originWrap, originPlayer, wrap(10)]);
+  assert.equal(ir.active, true);
+  assert.deepEqual(
+    glyphAST.signs.map((s) => s.id).sort(),
+    ["origin-player", "origin-wrap"]
+  );
+  assert.equal(ir.mods.originWrap, 1);
+  assert.equal(ir.mods.originPlayer, 1);
+  assert.equal(Math.hypot(ir.direction.x, ir.direction.y), 0);
+});
+
+test("wrap-burst compiles as a timing-only whole-ring modifier", () => {
+  const earth = place(sigil("earth").nodePattern, 1, 1);
+  const wrapBurst = place(sign("wrap-burst").nodePattern, 5, 1);
+  const { glyphAST, ir } = compile([earth, wrapBurst, wrap(10)]);
+  assert.equal(ir.active, true);
+  assert.deepEqual(
+    glyphAST.signs.map((s) => s.id),
+    ["wrap-burst"]
+  );
+  assert.equal(ir.mods.originWrap, undefined);
+  assert.equal(ir.mods.originPlayer, undefined);
+  assert.equal(ir.mods.wrapBurst, 1);
+  assert.equal(Math.hypot(ir.direction.x, ir.direction.y), 0);
+});

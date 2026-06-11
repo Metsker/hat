@@ -1,6 +1,7 @@
 import { Application } from 'pixi.js';
 import { FxLayer } from './fx/FxLayer.js';
 import { gameState } from './gameState.svelte.js';
+import { castUnitsForOrigins } from './spellOrigins.js';
 import type { World } from './World.js';
 import type { Enemies } from './Enemies.js';
 import type { Enemy } from './Enemy.js';
@@ -72,10 +73,12 @@ interface ZoneOpts {
  * - Signs: numeric knobs a sign declares under `semantic.mods` arrive summed
  *   on `unit.ir.mods` and modulate any behavior - split fans bolts out,
  *   pierce lets them punch through, seek makes them home, echo replays the
- *   unit, orbit turns it into a defensive halo. A new sign authored in the
- *   glyph editor with a fresh mods key only needs a reader here.
+ *   unit, origin signs add emitters, orbit turns it into a defensive halo. A
+ *   new sign authored in the glyph editor with a fresh mods key only needs a
+ *   reader here or in Brush.
  *
- * `unit` (from Brush.fireNode): { directed, origin, at, inside, aim, ir,
+ * `unit` (from Brush.fireNode): { directed, castId, completesCast,
+ * completionDelayMs, resolveEffect, showNodeSpark, origin, at, inside, aim, ir,
  * element, color, radius, distance, speed } - coordinates in world space.
  */
 
@@ -117,20 +120,44 @@ export class SpellSystem {
   /** Brush castHandler entry point: route the unit through mods + element behavior. */
   handleCast(unit: CastUnit) {
     const mods = unit.ir?.mods ?? {};
-    const cast = () => {
+    const echoes = Math.min(ECHO_MAX, mods.echo ?? 0);
+    const cast = (originUnit: CastUnit) => {
       if ((mods.orbit ?? 0) > 0) {
-        this.orbital(unit); // orbit overrides the element's normal delivery
+        this.orbital(originUnit); // orbit overrides the element's normal delivery
         return;
       }
-      const behavior = this.behaviors.get(unit.element) ?? defaultBehavior;
-      behavior(unit, this);
+      const behavior = this.behaviors.get(originUnit.element) ?? defaultBehavior;
+      behavior(originUnit, this);
     };
-    cast();
-    // Echo signs replay the whole unit, staggered.
-    const echoes = Math.min(ECHO_MAX, mods.echo ?? 0);
-    for (let i = 1; i <= echoes; i += 1) this.delay(ECHO_GAP_MS * i, cast);
+    if (unit.resolveEffect ?? true) {
+      const originUnits = castUnitsForOrigins(unit, { player: { x: this.world.worldX, y: this.world.worldY } });
+      for (const originUnit of originUnits) {
+        cast(originUnit);
+        // Echo signs replay the whole unit from this origin, staggered.
+        for (let i = 1; i <= echoes; i += 1) this.delay(ECHO_GAP_MS * i, () => cast(originUnit));
+      }
+    }
+    if (unit.completesCast) {
+      const cleanup = () => this.completeCast(unit.castId);
+      const cleanupDelay = (unit.completionDelayMs ?? 0) + ECHO_GAP_MS * echoes;
+      if (cleanupDelay > 0) this.delay(cleanupDelay, cleanup);
+      else cleanup();
+    }
     // The little spark on the wrap node the progress line just consumed.
-    this.fx.burst({ x: unit.at.x, y: unit.at.y, color: unit.color, radius: unit.radius * 0.7, durationMs: NODE_SPARK_MS });
+    if (unit.showNodeSpark ?? true) {
+      this.fx.burst({
+        x: unit.at.x,
+        y: unit.at.y,
+        color: unit.color,
+        radius: unit.radius * 0.7,
+        durationMs: NODE_SPARK_MS
+      });
+    }
+  }
+
+  /** End-of-barrage cleanup for terrain owned by one sealed cast. */
+  completeCast(castId: number) {
+    this.world.tilemap?.lowerRampartsForOwner(castId);
   }
 
   /**
@@ -357,9 +384,9 @@ export class SpellSystem {
     const core = this.fx.sprite(this.fx.textures.core, {});
     halo.scale.set(this.fx.scaleFor(unit.radius * 1.6));
     core.scale.set(this.fx.scaleFor(unit.radius * 0.7));
-    // start at the angle from the witch to this unit's wrap node, so a full
-    // ring of nodes becomes a full ring of motes
-    let angle = Math.atan2(unit.at.y - this.world.worldY, unit.at.x - this.world.worldX);
+    // Start from the selected spell origin. With Origin: Wrap this fans motes
+    // around the seal; without it, the wrap remains timing/visual only.
+    let angle = Math.atan2(unit.origin.y - this.world.worldY, unit.origin.x - this.world.worldX);
     let elapsed = 0;
     const nextHit = new Map<number, number>(); // enemy id -> game-time an orbital may bite it again
     this.fx.spawn({

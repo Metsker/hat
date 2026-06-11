@@ -158,7 +158,7 @@ export class Enemies {
 
     const px = Math.floor(this.world.worldX / tm.tilePx);
     const py = Math.floor(this.world.worldY / tm.tilePx);
-    if (!tm.isWalkableTile(px, py)) return;
+    if (!tm.isWalkableTile(px, py) && !tm.isFlowSeedTile(px, py)) return;
 
     const queue = new Int32Array(W * H);
     let qh = 0;
@@ -249,6 +249,7 @@ export class Enemies {
   wallAvoidance(e: Enemy): Point {
     const tm = this.tilemap;
     if (!tm) return { x: 0, y: 0 };
+    const collision = { ignoreEnemyPassableRampartsForId: e.id };
     const t = tm.tilePx;
     const reach = e.radius + WALL_AVOID_MARGIN;
     const tx = Math.floor(e.x / t);
@@ -257,7 +258,7 @@ export class Enemies {
     let py = 0;
     for (let gy = ty - 1; gy <= ty + 1; gy += 1) {
       for (let gx = tx - 1; gx <= tx + 1; gx += 1) {
-        if (this.tilemap?.isWalkableTile(gx, gy)) continue; // only solid tiles repel
+        if (!tm.isSolidTile(gx, gy, collision)) continue; // only solid tiles repel
         // Nearest point of the tile AABB to the enemy centre, then push away from it.
         const nx = Math.max(gx * t, Math.min(e.x, (gx + 1) * t));
         const ny = Math.max(gy * t, Math.min(e.y, (gy + 1) * t));
@@ -289,7 +290,12 @@ export class Enemies {
    * only fires on genuine penetration. Iterated a few times so a body in a
    * corner (pushed by two walls at once) settles instead of ping-ponging.
    */
-  resolveWalls(x: number, y: number, radius: number): Point {
+  resolveWalls(
+    x: number,
+    y: number,
+    radius: number,
+    collision: { ignoreEnemyPassableRampartsForId?: number } = {}
+  ): Point {
     const tm = this.tilemap;
     if (!tm) return { x, y };
     const t = tm.tilePx;
@@ -302,17 +308,17 @@ export class Enemies {
       // tile, then re-evaluate. Aim at the nearest face that opens onto floor -
       // not just the geometrically nearest - so a 2-wide block or a border wall
       // pushes the body *out* to open ground instead of into the next brick.
-      if (!tm.isWalkableTile(tx, ty)) {
+      if (tm.isSolidTile(tx, ty, collision)) {
         const clear = r + WALL_EJECT_SLACK; // land a hair clear of the face, not exactly on it
         // The four faces, each tagged: does it open onto floor, and is its
         // neighbour even in-bounds? Prefer a face onto floor; else one that
         // steps inward (in-bounds) so the next iteration finds floor; geometry
         // only breaks ties. This keeps a corner from ejecting out of the map.
         const faces = [
-          { d: x - tx * t, floor: tm.isWalkableTile(tx - 1, ty), inB: tx - 1 >= 0, apply: () => (x = tx * t - clear) },
-          { d: (tx + 1) * t - x, floor: tm.isWalkableTile(tx + 1, ty), inB: tx + 1 < tm.width, apply: () => (x = (tx + 1) * t + clear) },
-          { d: y - ty * t, floor: tm.isWalkableTile(tx, ty - 1), inB: ty - 1 >= 0, apply: () => (y = ty * t - clear) },
-          { d: (ty + 1) * t - y, floor: tm.isWalkableTile(tx, ty + 1), inB: ty + 1 < tm.height, apply: () => (y = (ty + 1) * t + clear) }
+          { d: x - tx * t, floor: !tm.isSolidTile(tx - 1, ty, collision), inB: tx - 1 >= 0, apply: () => (x = tx * t - clear) },
+          { d: (tx + 1) * t - x, floor: !tm.isSolidTile(tx + 1, ty, collision), inB: tx + 1 < tm.width, apply: () => (x = (tx + 1) * t + clear) },
+          { d: y - ty * t, floor: !tm.isSolidTile(tx, ty - 1, collision), inB: ty - 1 >= 0, apply: () => (y = ty * t - clear) },
+          { d: (ty + 1) * t - y, floor: !tm.isSolidTile(tx, ty + 1, collision), inB: ty + 1 < tm.height, apply: () => (y = (ty + 1) * t + clear) }
         ];
         type Face = (typeof faces)[number];
         const nearest = (cands: Face[]): Face | null =>
@@ -329,7 +335,7 @@ export class Enemies {
       let hits = 0;
       for (let gy = ty - 1; gy <= ty + 1; gy += 1) {
         for (let gx = tx - 1; gx <= tx + 1; gx += 1) {
-          if (tm.isWalkableTile(gx, gy)) continue; // only solid tiles push
+          if (!tm.isSolidTile(gx, gy, collision)) continue; // only solid tiles push
           const nx = Math.max(gx * t, Math.min(x, (gx + 1) * t)); // nearest AABB point
           const ny = Math.max(gy * t, Math.min(y, (gy + 1) * t));
           const dx = x - nx;
@@ -445,6 +451,7 @@ export class Enemies {
     const playerAlive = !this.world.player.dead;
     for (const e of this.list) {
       if (e.dying) continue;
+      const collision = { ignoreEnemyPassableRampartsForId: e.id };
       const chase = this.steeringFor(e);
       // Bend the chase direction off any wall the body is grazing, so seekers
       // slide along bricks instead of wedging into them.
@@ -461,12 +468,14 @@ export class Enemies {
         e.y,
         move.dx + sep.x * SEPARATION_PUSH * dt * 0.1,
         move.dy + sep.y * SEPARATION_PUSH * dt * 0.1,
-        e.radius * COLLISION_SCALE // slightly forgiving against walls so crowds don't wedge
+        e.radius * COLLISION_SCALE, // slightly forgiving against walls so crowds don't wedge
+        collision
       );
       // Hard-extract any body embedded in a wall (spawned clipping one, knocked
       // into it, or fenced in by a freshly raised rampart) so it can never wedge.
-      const free = this.resolveWalls(next.x, next.y, e.radius);
+      const free = this.resolveWalls(next.x, next.y, e.radius, collision);
       e.moveTo(free.x, free.y, dtMS);
+      this.tilemap?.armEnemyPassableRampartsClearOf(e.id, free.x, free.y, e.radius * COLLISION_SCALE);
 
       // Contact damage: touching the witch bites her (her invulnerability
       // window throttles repeat hits). Harmless enemies (dummies) never bite.

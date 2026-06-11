@@ -53,6 +53,8 @@ export interface Level {
 
 // --- The cast-unit seam (Brush.fireNode -> castHandler) ---------------------
 
+export type SpellOrigin = 'sigil' | 'wrap' | 'player';
+
 /**
  * One fired barrage unit: the contract between Brush (which emits one per wrap
  * node) and the cast handler (the standalone FX, or the game's SpellSystem).
@@ -62,11 +64,23 @@ export interface Level {
 export interface CastUnit {
   /** True when the spell was aimed (a projectile/beam); false fires in-area. */
   directed: boolean;
-  /** The sigil - where a projectile launches from. */
+  /** Stable id for one sealed barrage, shared by every unit it fires. */
+  castId: number;
+  /** True only on the final wrap node fired by this barrage. */
+  completesCast: boolean;
+  /** Game-time delay before final-cast cleanup runs after the final unit fires. */
+  completionDelayMs: number;
+  /** Whether the element behavior should run for this unit. */
+  resolveEffect?: boolean;
+  /** Whether to play the wrap-node spark for this unit. */
+  showNodeSpark?: boolean;
+  /** Which origin produced this delivery. */
+  originKind: SpellOrigin;
+  /** The spell origin for this delivery - sigil by default, plus any origin signs. */
   origin: Point;
   /** The wrap node this unit consumed (its spot in the cast-FX frame). */
   at: Point;
-  /** Undirected blast spot: the sigil centre - damage emanates from the sigil, not the wrap. */
+  /** Undirected blast spot: damage emanates from the selected origin, not the wrap progress node. */
   inside: Point;
   /** Unit aim vector (zero-ish when undirected). */
   aim: Point;

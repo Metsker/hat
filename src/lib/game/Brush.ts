@@ -30,10 +30,12 @@ type DirtyLayer = 'grid' | 'strokes' | 'casts';
  * launch parameters. Coordinates marked "local" are in the cast-FX frame.
  */
 interface Barrage {
+  id: number;
   inner: Trace[]; // the engine - stays lit until the ring completes
   wrapNodes: GridNode[]; // the full ring; nodes are never removed, only progressed over
   wrapPoly: GridNode[] | null; // footprint that blocks drawing over it
-  fired: number; // how many units (= ring segments lit) so far
+  fired: number; // how many visual ring segments are lit so far
+  resolved: number; // how many gameplay units were emitted so far
   holdElapsed: number; // time the completed ring has lingered, then faded
   centroid: Point; // wrap centre, cast-FX local
   origin: Point; // emitter (sigil), cast-FX local
@@ -46,6 +48,14 @@ interface Barrage {
   speed: number;
   interval: number;
   elapsed: number;
+  wholeWrap: boolean;
+}
+
+interface FireNodeOptions {
+  completesCast: boolean;
+  completionDelayMs?: number;
+  resolveEffect?: boolean;
+  showNodeSpark?: boolean;
 }
 
 const INK_COLOR = 0xffb74d; // amber - lit nodes + links
@@ -90,9 +100,9 @@ const PROJECTILE_MIN_DIST = 720; // px travelled at range 0
 const PROJECTILE_RANGE_DIST = 1040; // additional px at range 1
 
 // Cast barrage: the wrap ring stays fully drawn and a progress line traces over
-// it, lighting one more segment for each unit fired. One unit launches per wrap
-// node, every interval, until the progress line closes the ring - the sigil +
-// signs stay lit as the engine while drawing is locked.
+// it, lighting one more segment for each unit fired. Usually one unit launches
+// per wrap node every interval; wrapBurst resolves gameplay one node per frame
+// while the visible wrap still advances on the normal interval.
 const CAST_INTERVAL_MS = 1000; // base ms between units - one wrap node each
 const CAST_INTERVAL_MIN = 120; // floor after hasten signs stack (x0.5 each)
 const CAST_INTERVAL_MAX = 4000; // ceiling after slow signs stack (x2 each)
@@ -101,6 +111,8 @@ const CAST_FADE_MS = 520; // then the whole seal fades out over this long before
 const AREA_BLAST_MS = 320; // undirected in-area explosion fade
 const AREA_BLAST_SCALE = 2.3; // bigger than a projectile orb - it's an area hit
 const NODE_SPARK_MS = 260; // the little flash as a consumed wrap node winks out
+const WRAP_BURST_MOD = 'wrapBurst';
+const WRAP_BURST_NODES_PER_FRAME = 1; // spread hidden full-ring cast work across frames
 
 const ERASE_RADIUS = 30; // px; RMB eraser reach - removes the single node it touches
 const EDGE_ERASE_RADIUS = 16; // px; how near a link the eraser cuts it (when off any node)
@@ -202,6 +214,7 @@ export class Brush {
   erasing: boolean;
   /** Casting seals firing in parallel; each has its own ring + progress. */
   barrages: Barrage[];
+  private _nextBarrageId: number;
   lastErase: Point | null;
   /**
    * Mana - the conserved ink budget (ADR-0002). Off by default: with `manaLimited`
@@ -256,6 +269,7 @@ export class Brush {
     this.drawing = false;
     this.erasing = false;
     this.barrages = [];
+    this._nextBarrageId = 1;
     this.lastErase = null;
     this.manaLimited = false; // infinite until a mode calls configureMana()
     this.manaStart = 0;
@@ -999,8 +1013,10 @@ export class Brush {
    * Begin a cast barrage. The wrap ring stays fully drawn; a progress line traces
    * over it, lighting one more segment for each unit, until it closes the ring.
    * One unit fires from the sigil per wrap node, every interval. Speed signs scale
-   * the interval via ir.castIntervalScale. Barrages run in parallel - the player is
-   * free to draw a new spell elsewhere (just not over a casting seal).
+   * the interval via ir.castIntervalScale. The wrapBurst sign resolves gameplay
+   * work one node per frame immediately, but the visible line still fills at this
+   * same interval and remains the cast's clock. Barrages run in parallel - the
+   * player is free to draw a new spell elsewhere (just not over a casting seal).
    *
    * @param glyphAST the parsed glyph (its ring/sigil centre seed the emitter)
    * @param ir the compiled spell driving the barrage
@@ -1009,16 +1025,19 @@ export class Brush {
   startBarrage(glyphAST: GlyphAST, ir: SpellIR, group: SealedGroup) {
     const wrapNodes = this.uniqueNodes(group.wrap);
     const aim = { x: ir?.direction?.x ?? 0, y: ir?.direction?.y ?? 0 };
+    const wholeWrap = (ir.mods?.[WRAP_BURST_MOD] ?? 0) > 0;
     const interval = Math.min(
       CAST_INTERVAL_MAX,
       Math.max(CAST_INTERVAL_MIN, CAST_INTERVAL_MS * (ir?.castIntervalScale ?? 1))
     );
 
     this.barrages.push({
+      id: this._nextBarrageId,
       inner: group.inner, // the engine - stays lit until the ring completes
       wrapNodes, // the full ring; nodes are never removed, only progressed over
       wrapPoly: polygonFromLoop(group.wrap), // footprint that blocks drawing over it
-      fired: 0, // how many units (= ring segments lit) so far
+      fired: 0, // how many visual ring segments are lit so far
+      resolved: 0, // how many gameplay units were emitted so far
       holdElapsed: 0, // time the completed ring has lingered, then faded
       // Emitter + wrap centre in the cast-FX local frame, so the barrage launches
       // from - and stays pinned to - its spot in the world as the player runs.
@@ -1032,14 +1051,16 @@ export class Brush {
       distance: PROJECTILE_MIN_DIST + (ir.range ?? 0) * PROJECTILE_RANGE_DIST,
       speed: PROJECTILE_SPEED * (0.7 + (ir.force ?? 0) * 0.6),
       interval,
-      elapsed: interval // fire the first node immediately
+      elapsed: interval, // fire/fill the first visual node immediately
+      wholeWrap
     });
+    this._nextBarrageId += 1;
 
     // The sealed group becomes a barrage; the caller frees its strokes.
     this.onCast?.(); // "a spell was activated" - the waves director summons the wave on the first
   }
 
-  /** Advance every active barrage; fire a node each interval; retire completed ones. */
+  /** Advance every active barrage; fire due nodes; retire completed ones. */
   stepCasts(ticker: Ticker) {
     let changed = false;
     const survivors: Barrage[] = [];
@@ -1047,9 +1068,28 @@ export class Brush {
       b.elapsed += ticker.deltaMS;
       while (b.fired < b.wrapNodes.length && b.elapsed >= b.interval) {
         b.elapsed -= b.interval;
-        this.fireNode(b, b.wrapNodes[b.fired]);
+        this.fireNode(b, b.wrapNodes[b.fired], {
+          completesCast: !b.wholeWrap && b.fired === b.wrapNodes.length - 1,
+          resolveEffect: !b.wholeWrap,
+          showNodeSpark: true
+        });
         b.fired += 1;
         changed = true;
+      }
+      if (b.wholeWrap && b.resolved < b.wrapNodes.length) {
+        const count = Math.min(WRAP_BURST_NODES_PER_FRAME, b.wrapNodes.length - b.resolved);
+        for (let i = 0; i < count; i += 1) {
+          const completesCast = b.resolved === b.wrapNodes.length - 1;
+          const completionDelayMs = completesCast ? this.remainingVisualMs(b) : 0;
+          this.fireNode(b, b.wrapNodes[b.resolved], {
+            completesCast,
+            completionDelayMs,
+            resolveEffect: true,
+            showNodeSpark: false
+          });
+          b.resolved += 1;
+          changed = true;
+        }
       }
       if (b.fired >= b.wrapNodes.length) {
         b.holdElapsed += ticker.deltaMS; // hold, then fade the completed seal out
@@ -1069,15 +1109,33 @@ export class Brush {
     if (changed) this.markDirty('casts');
   }
 
+  /** Time until the normal visible wrap progress reaches its final node. */
+  remainingVisualMs(b: Barrage): number {
+    const remainingNodes = b.wrapNodes.length - b.fired;
+    if (remainingNodes <= 0) return 0;
+    const untilNextNode = Math.max(0, b.interval - b.elapsed);
+    return untilNextNode + Math.max(0, remainingNodes - 1) * b.interval;
+  }
+
   /**
    * Fire one wrap node: hand a cast unit to the handler. Coordinates are in the
    * cast-FX / world-local frame (node (0,0) at the world origin).
    */
-  fireNode(b: Barrage, node: GridNode) {
+  fireNode(
+    b: Barrage,
+    node: GridNode,
+    { completesCast, completionDelayMs = 0, resolveEffect = true, showNodeSpark = true }: FireNodeOptions
+  ) {
     const at = this.fxLocal(this.nodePx(node.c, node.r)); // node's spot in the cast-FX frame
     const mag = Math.hypot(b.aim.x, b.aim.y) || 1;
     const unit: CastUnit = {
       directed: b.directed,
+      castId: b.id,
+      completesCast,
+      completionDelayMs,
+      resolveEffect,
+      showNodeSpark,
+      originKind: 'sigil',
       origin: b.origin, // the sigil - where a projectile launches from
       at, // the wrap node this unit consumed (drives the wrap's purely-visual spark)
       // Undirected damage emanates from the sigil itself, not the wrap: every
@@ -1096,48 +1154,52 @@ export class Brush {
 
   /** The standalone visual cast (no gameplay attached): projectile or in-area blast. */
   defaultCastFx(unit: CastUnit) {
-    if (unit.directed) {
-      const { width, height } = this.app.screen;
-      this.fxLayer.projectile({
-        x: unit.origin.x,
-        y: unit.origin.y,
-        ux: unit.aim.x,
-        uy: unit.aim.y,
-        speed: unit.speed,
-        distance: unit.distance,
-        color: unit.color,
-        radius: unit.radius,
-        // The path is local; test the on-screen position (local + the layer's anchor).
-        shouldStop: (x, y) => {
-          const sx = this.castFx.position.x + x;
-          const sy = this.castFx.position.y + y;
-          return sx < -80 || sx > width + 80 || sy < -80 || sy > height + 80;
-        }
-      });
-      this.fxLayer.burst({
-        x: unit.origin.x,
-        y: unit.origin.y,
-        color: unit.color,
-        radius: unit.radius * 0.9,
-        durationMs: NODE_SPARK_MS
-      }); // muzzle flash at the sigil
-    } else {
-      // No aim: detonate on the sigil centre (unit.inside), not around the wrap.
-      this.fxLayer.burst({
-        x: unit.inside.x,
-        y: unit.inside.y,
-        color: unit.color,
-        radius: unit.radius * AREA_BLAST_SCALE,
-        durationMs: AREA_BLAST_MS
-      });
+    if (unit.resolveEffect ?? true) {
+      if (unit.directed) {
+        const { width, height } = this.app.screen;
+        this.fxLayer.projectile({
+          x: unit.origin.x,
+          y: unit.origin.y,
+          ux: unit.aim.x,
+          uy: unit.aim.y,
+          speed: unit.speed,
+          distance: unit.distance,
+          color: unit.color,
+          radius: unit.radius,
+          // The path is local; test the on-screen position (local + the layer's anchor).
+          shouldStop: (x, y) => {
+            const sx = this.castFx.position.x + x;
+            const sy = this.castFx.position.y + y;
+            return sx < -80 || sx > width + 80 || sy < -80 || sy > height + 80;
+          }
+        });
+        this.fxLayer.burst({
+          x: unit.origin.x,
+          y: unit.origin.y,
+          color: unit.color,
+          radius: unit.radius * 0.9,
+          durationMs: NODE_SPARK_MS
+        }); // muzzle flash at the sigil
+      } else {
+        // No aim: detonate on the sigil centre (unit.inside), not around the wrap.
+        this.fxLayer.burst({
+          x: unit.inside.x,
+          y: unit.inside.y,
+          color: unit.color,
+          radius: unit.radius * AREA_BLAST_SCALE,
+          durationMs: AREA_BLAST_MS
+        });
+      }
     }
-    this.fxLayer.burst({
-      x: unit.at.x,
-      y: unit.at.y,
-      color: unit.color,
-      radius: unit.radius * 0.7,
-      durationMs: NODE_SPARK_MS
-    }); // a pulse on the node the line reaches
+    if (unit.showNodeSpark ?? true) {
+      this.fxLayer.burst({
+        x: unit.at.x,
+        y: unit.at.y,
+        color: unit.color,
+        radius: unit.radius * 0.7,
+        durationMs: NODE_SPARK_MS
+      }); // a pulse on the node the line reaches
+    }
   }
 
   /** Distinct nodes of a (possibly closed) wrap loop, kept in draw order. */
@@ -1277,8 +1339,8 @@ export class Brush {
           lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: INK_COLOR, alpha: 0.95 * fade });
         }
       }
-      // Ring dots: a node lights (element colour) exactly when its unit fires - the
-      // same instant the trailing tip sits on it - and stays amber until then.
+      // Ring dots: a node lights (element colour) exactly when the visible cast
+      // reaches it, and stays amber until then.
       for (let i = 0; i < N; i += 1) {
         const p = this.nodePx(b.wrapNodes[i].c, b.wrapNodes[i].r);
         const done = i < b.fired;
@@ -1303,7 +1365,8 @@ export class Brush {
    */
   fadeOutCasts() {
     for (const b of this.barrages) {
-      b.fired = b.wrapNodes.length; // mark complete: no further units fire
+      b.fired = b.wrapNodes.length; // mark visual complete
+      b.resolved = b.wrapNodes.length; // stop pending hidden wrap-burst work
       b.holdElapsed = Math.max(b.holdElapsed, CAST_HOLD_MS); // skip the hold, fade now
     }
     this.markDirty('casts');

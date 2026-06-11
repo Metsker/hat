@@ -75,6 +75,11 @@ const DECOR_LIGHTS = new Map<number, DecorLightSpec>([
   [95, { ...CANDLE_LIGHT, fx: 0.52, fy: 0.37 }]
 ]);
 
+interface MoveCircleOptions {
+  ignorePlayerPassableRamparts?: boolean;
+  ignoreEnemyPassableRampartsForId?: number;
+}
+
 export class World {
   app: Application;
   assets: GameAssets;
@@ -215,12 +220,12 @@ export class World {
    * each axis separately (so walls let you slide along them). Returns the final
    * position. With no tilemap the move is free.
    */
-  moveCircle(x: number, y: number, dx: number, dy: number, radius: number): Point {
+  moveCircle(x: number, y: number, dx: number, dy: number, radius: number, options: MoveCircleOptions = {}): Point {
     const tm = this.tilemap;
     if (!tm) return { x: x + dx, y: y + dy };
-    if (!tm.isSolidCircle(x + dx, y + dy, radius)) return { x: x + dx, y: y + dy };
-    if (!tm.isSolidCircle(x + dx, y, radius)) return { x: x + dx, y };
-    if (!tm.isSolidCircle(x, y + dy, radius)) return { x, y: y + dy };
+    if (!tm.isSolidCircle(x + dx, y + dy, radius, options)) return { x: x + dx, y: y + dy };
+    if (!tm.isSolidCircle(x + dx, y, radius, options)) return { x: x + dx, y };
+    if (!tm.isSolidCircle(x, y + dy, radius, options)) return { x, y: y + dy };
     return { x, y };
   }
 
@@ -237,7 +242,8 @@ export class World {
         this.worldY,
         (dx / len) * MOVE_SPEED * dt,
         (dy / len) * MOVE_SPEED * dt,
-        PLAYER_RADIUS
+        PLAYER_RADIUS,
+        { ignorePlayerPassableRamparts: true }
       );
       this.worldX = step.x;
       this.worldY = step.y;
@@ -245,6 +251,7 @@ export class World {
       if (dx) this.player.facingX = Math.sign(dx);
       this.updateCamera();
     }
+    this.tilemap?.armPlayerPassableRampartsClearOf(this.worldX, this.worldY, PLAYER_RADIUS);
 
     this.player.update(ticker.deltaMS, this.moving);
     this.player.sprite.zIndex = this.worldY;

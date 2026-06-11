@@ -151,5 +151,38 @@
         "orbit": 1
       }
     }
+  },
+  {
+    "id": "origin-wrap",
+    "displayName": "Origin: Wrap",
+    "nodePattern": [[0, 0], [2, 0], [2, 2], [1, 2], [1, 1], [0, 1], [0, 2]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "originWrap": 1
+      }
+    }
+  },
+  {
+    "id": "origin-player",
+    "displayName": "Origin: Player",
+    "nodePattern": [[0, 2], [1, 0], [2, 2], [1, 1], [0, 2]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "originPlayer": 1
+      }
+    }
+  },
+  {
+    "id": "wrap-burst",
+    "displayName": "Wrap Burst",
+    "nodePattern": [[0, 0], [0, 2], [1, 2], [1, 0], [2, 0], [2, 2], [3, 2], [3, 0]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "wrapBurst": 1
+      }
+    }
   }
 ]

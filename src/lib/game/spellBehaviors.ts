@@ -11,29 +11,44 @@
  *   wind   - displacement: gales that pierce the whole rank and hurl enemies
  *            back; the undirected seal detonates an outward shockwave.
  *   earth  - terrain: heavy boulders; the undirected seal raises a rampart -
- *            its wrap nodes literally turn to stone, walling enemies out
- *            (and rerouting their pathfinding) until it crumbles.
+ *            each origin tile turns to stone, walling enemies out (and
+ *            rerouting their pathfinding) until it crumbles.
  *   light  - precision: instant searing beams that burn a whole line; the
  *            undirected seal is a consecration nova that roots everything
  *            it touches.
  *
- * Sign mods (split/pierce/echo/seek/orbit, plus aim + hasten/slow) modulate
- * all of these in SpellSystem itself, so e.g. a *split seeking water bolt* or
- * an *echoed light nova* falls out of composition for free. Sigils never
- * combine with each other - one element per seal - but every sign stacks onto
- * any element.
+ * Sign mods (split/pierce/echo/seek/orbit/origin mods/wrapBurst, plus aim +
+ * hasten/slow) modulate all of these in SpellSystem and Brush, so e.g. a *split
+ * seeking water bolt* or an *echoed light nova* falls out of composition for
+ * free. Sigils never combine with each other - one element per seal - but every
+ * sign stacks onto any element.
  */
 
 import type { SpellSystem } from './SpellSystem.js';
 import type { Enemy } from './Enemy.js';
+import type { CastUnit } from './types.js';
 
 const WATER_SLOW_FACTOR = 0.45;
 const WATER_SLOW_MS = 2600;
 const WATER_POOL_TICK_DMG = 1;
 const WIND_KNOCKBACK = 1440;
-const EARTH_WALL_MS = 7000;
 const LIGHT_ROOT_MS = 700;
 const LIGHT_BEAM_WIDTH = 52; // px; also the hit corridor half-width-ish
+const EARTH_PULSE_RADIUS_SCALE = 1.4;
+const EARTH_PULSE_DAMAGE_SCALE = 0.8;
+const EARTH_PULSE_KNOCKBACK = 520;
+
+function pulseEarthDamage(
+  unit: CastUnit,
+  sys: SpellSystem,
+  enemies: { queryCircle: (x: number, y: number, r: number, visit: (e: Enemy) => void) => void }
+) {
+  const radius = unit.radius * EARTH_PULSE_RADIUS_SCALE;
+  const damage = sys.damageFor(unit.ir, EARTH_PULSE_DAMAGE_SCALE);
+  enemies.queryCircle(unit.origin.x, unit.origin.y, radius, (e) => {
+    sys.damageEnemy(e, damage, e.x - unit.origin.x, e.y - unit.origin.y, EARTH_PULSE_KNOCKBACK);
+  });
+}
 
 export function registerElementBehaviors(sys: SpellSystem) {
   const { world, enemies, fx } = sys;
@@ -114,17 +129,32 @@ export function registerElementBehaviors(sys: SpellSystem) {
         knockback: 840
       });
     } else {
-      // The wrap petrifies node by node: this unit's node tile turns to stone.
+      // The spell petrifies origin by origin. With the wrap-origin sign, that
+      // origin is this unit's wrap node; otherwise it is the sigil by default.
       const tm = world.tilemap;
       if (!tm) return sys.blast(unit);
-      const tx = Math.floor(unit.at.x / tm.tilePx);
-      const ty = Math.floor(unit.at.y / tm.tilePx);
-      if (tm.raiseWall(tx, ty, { world, enemies })) {
-        sys.delay(EARTH_WALL_MS, () => tm.lowerWall(tx, ty));
-        fx.burst({ x: unit.at.x, y: unit.at.y, color: unit.color, radius: unit.radius * 1.3, durationMs: 300 });
+      const tx = Math.floor(unit.origin.x / tm.tilePx);
+      const ty = Math.floor(unit.origin.y / tm.tilePx);
+      const selfCast = unit.originKind === 'player';
+      const raised = tm.raiseWall(tx, ty, {
+        world,
+        enemies,
+        allowPlayerOverlap: selfCast,
+        allowEnemyOverlap: true,
+        blocksPlayer: !selfCast,
+        ownerCastId: unit.castId
+      });
+      if (raised) {
+        pulseEarthDamage(unit, sys, enemies);
+        fx.burst({
+          x: unit.origin.x,
+          y: unit.origin.y,
+          color: unit.color,
+          radius: unit.radius * EARTH_PULSE_RADIUS_SCALE,
+          durationMs: 300
+        });
       } else {
-        // Occupied or unwalkable tile: the stone bursts uselessly instead.
-        sys.blast(unit, { at: unit.at, radius: unit.radius * 1.4, damage: sys.damageFor(unit.ir, 0.8) });
+        if (tm.hasRampart(tx, ty)) return;
       }
     }
   });
