@@ -16,6 +16,8 @@ import { findSealedGroups, polygonFromLoop, loopContainsNode } from '../draw/par
 import { CONFIG } from '../draw/config.js';
 import { FxLayer } from './fx/FxLayer.js';
 import { gameState } from './gameState.svelte.js';
+import { floorTraceFromWorldPoints } from './floorTrace.js';
+import { activeShapeNodeCount, wouldExceedShapeMana } from './manaBudget.js';
 import type { FederatedPointerEvent, StrokeInput, StrokeStyle } from 'pixi.js';
 import type { World } from './World.js';
 import type { CastHandler, CastUnit, SpellResult } from './types.js';
@@ -32,6 +34,7 @@ interface BrushOptions {
 
 /** The ink layers a dirty flag can mark for the next render pass. */
 type DirtyLayer = 'grid' | 'strokes' | 'casts';
+type ManaMode = 'total' | 'shape';
 
 /**
  * One casting seal firing in parallel: its full ring (never shrinks, only the
@@ -230,13 +233,13 @@ export class Brush {
   /**
    * Mana - the conserved ink budget (ADR-0002). Off by default: with `manaLimited`
    * false the brush draws freely (survivors / playground / editor = infinite mana).
-   * A mode calls configureMana() to switch it on. `maxMana` is the live capacity
-   * (portal upgrades grow it via addMaxMana); `manaStart` is the per-run starting
-   * value a restart rewinds to. Available mana = maxMana - nodes currently bound in
-   * the pending composition; a node binds one when drawn and refunds when cast or
-   * erased, so the budget caps how much can be drawn at once, not how often.
+   * A mode calls configureMana() to switch it on. In `total` mode, nodes in the
+   * whole pending composition spend capacity. In `shape` mode, each connected
+   * shape has its own size cap, so the player may keep many shapes pending but
+   * cannot make one huge sign/sigil/wrap.
    */
   manaLimited: boolean;
+  manaMode: ManaMode;
   manaStart: number;
   maxMana: number;
   private _dirty: { grid: boolean; strokes: boolean; casts: boolean };
@@ -283,6 +286,7 @@ export class Brush {
     this._nextBarrageId = 1;
     this.lastErase = null;
     this.manaLimited = false; // infinite until a mode calls configureMana()
+    this.manaMode = 'total';
     this.manaStart = 0;
     this.maxMana = 0;
 
@@ -483,6 +487,41 @@ export class Brush {
     return { x: this.anchor.x + c * this.spacing, y: this.anchor.y + r * this.spacing };
   }
 
+  private traceFromWorldPoints(points: readonly Point[]): Trace {
+    return floorTraceFromWorldPoints(points, this.spacing);
+  }
+
+  /**
+   * Seed a floor inscription into the same pending ink graph the player draws.
+   * The input points are world/tilemap-local, so they scroll with the room; once
+   * converted to grid nodes the trace can be wrapped, cast, erased, and mana
+   * counted exactly like hand-drawn strokes.
+   */
+  addFloorTrace(points: readonly Point[]): boolean {
+    if (this.world) this.followCamera();
+    const trace = this.traceFromWorldPoints(points);
+    if (trace.length < 2) return false;
+
+    for (const node of trace) {
+      if (this.barrages.length && this.isBlocked(node)) return false;
+      if (!this.nodeOnFloor(node)) return false;
+    }
+    for (let i = 1; i < trace.length; i += 1) {
+      const prev = trace[i - 1];
+      const node = trace[i];
+      if (!this.linkOnFloor(prev, node)) return false;
+    }
+
+    if (this.manaLimited) {
+      if (this.manaMode === 'shape' && activeShapeNodeCount(this.strokes, trace) > this.maxMana) return false;
+      if (this.manaMode === 'total' && uniqueTraceNodes([...this.strokes, trace]).length > this.maxMana) return false;
+    }
+
+    this.strokes = addStroke(this.strokes, trace);
+    this.recompute();
+    return true;
+  }
+
   /** Screen (global) pointer position -> world-space point, fixed to the lattice as it scrolls. */
   worldPoint(x: number, y: number): Point {
     return { x: x - this.anchor.x, y: y - this.anchor.y };
@@ -582,10 +621,12 @@ export class Brush {
     if (last && !this.linkOnFloor(last, node)) {
       return;
     }
-    // Mana: a fresh node binds one mana - refuse to extend the drag past capacity.
-    // Closing the current loop returns to its first node and costs nothing.
-    if (this.manaLimited && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) {
-      return;
+    // Mana: total mode caps all pending ink, while shape mode caps the connected
+    // shape the active stroke would produce. Closing a loop over an existing node
+    // costs nothing in either mode.
+    if (this.manaLimited) {
+      if (this.manaMode === 'total' && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) return;
+      if (this.manaMode === 'shape' && wouldExceedShapeMana(this.strokes, this.visited, node, this.maxMana)) return;
     }
     this.visited.push(node);
     if (traceDetachesDrawingPointer(this.strokes, this.visited)) this.detachDrawingPointer();
@@ -596,8 +637,9 @@ export class Brush {
    * mana; sealing or erasing the shape refunds it. `start` is the starting
    * capacity, rewound to on restart; portal upgrades grow it via addMaxMana.
    */
-  configureMana(start: number) {
+  configureMana(start: number, { mode = 'total' }: { mode?: ManaMode } = {}) {
     this.manaLimited = true;
+    this.manaMode = mode;
     this.manaStart = start;
     this.maxMana = start;
     this.publishMana();
@@ -635,7 +677,8 @@ export class Brush {
   /** Push available mana (capacity - bound nodes) to the HUD; skipped if unchanged. */
   private publishMana() {
     if (!this.manaLimited) return;
-    const avail = this.maxMana - this.boundNodeCount();
+    const spent = this.manaMode === 'shape' ? activeShapeNodeCount(this.strokes, this.visited) : this.boundNodeCount();
+    const avail = this.maxMana - spent;
     if (avail !== gameState.mana || this.maxMana !== gameState.maxMana) {
       gameState.setMana(avail, this.maxMana);
     }

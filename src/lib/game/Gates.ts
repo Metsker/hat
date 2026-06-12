@@ -39,6 +39,16 @@ interface Gate {
   phase: number; // pulse phase offset (ms) so gates throb out of sync
 }
 
+interface GateAvoidPoint {
+  x: number;
+  y: number;
+  minDist: number;
+}
+
+interface GateArmOptions {
+  avoid?: GateAvoidPoint[];
+}
+
 export class Gates {
   world: World;
   private app: Application;
@@ -76,13 +86,13 @@ export class Gates {
   }
 
   /** Open a fresh batch of `count` gates at random walkable spots, clearing the old. */
-  arm(count: number) {
+  arm(count: number, { avoid = [] }: GateArmOptions = {}) {
     this.clear();
     const tm = this.world.tilemap;
     if (!tm) return;
     const placed: { cx: number; cy: number }[] = [];
     for (let i = 0; i < count; i += 1) {
-      const spot = this.pickSpot(placed);
+      const spot = this.pickSpot(placed, avoid);
       if (!spot) continue; // nowhere valid left; just open fewer gates
       placed.push(spot);
       this.gates.push(this.makeGate(spot.cx, spot.cy, tm.tilePx));
@@ -91,7 +101,10 @@ export class Gates {
   }
 
   /** A random walkable tile centre, clear of the witch and other gates; relaxes if cramped. */
-  private pickSpot(placed: { cx: number; cy: number }[]): { cx: number; cy: number } | null {
+  private pickSpot(
+    placed: { cx: number; cy: number }[],
+    avoid: GateAvoidPoint[]
+  ): { cx: number; cy: number } | null {
     const tm = this.world.tilemap;
     if (!tm) return null;
     const t = tm.tilePx;
@@ -109,6 +122,7 @@ export class Gates {
         if (tm.isSolidCircle(cx, cy, SPAWN_CLEARANCE)) continue; // keep the mouth clear of walls
         if (Math.hypot(cx - px, cy - py) < minPlayer) continue;
         if (placed.some((s) => Math.hypot(cx - s.cx, cy - s.cy) < minSep)) continue;
+        if (avoid.some((s) => Math.hypot(cx - s.x, cy - s.y) < s.minDist)) continue;
         return { cx, cy };
       }
     }

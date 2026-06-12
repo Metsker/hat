@@ -170,6 +170,9 @@ export class World {
 
   /** Install the level: render it under the actors and start the player at its spawn. */
   setTilemap(tilemap: Tilemap) {
+    if (this.tilemap) {
+      this.tilemap.destroy();
+    }
     this.tilemap = tilemap;
     this.ground.addChild(tilemap.container);
     this.buildDecorLights(tilemap);

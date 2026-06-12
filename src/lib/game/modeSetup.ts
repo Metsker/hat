@@ -1,4 +1,5 @@
 import { Waves } from './Waves.js';
+import { Dungeon } from './Dungeon.js';
 import type { Application } from 'pixi.js';
 import type { World } from './World.js';
 import type { Enemies } from './Enemies.js';
@@ -6,6 +7,7 @@ import type { SpellSystem } from './SpellSystem.js';
 import type { Brush } from './Brush.js';
 import type { Enemy } from './Enemy.js';
 import type { ModeController } from './types.js';
+import type { Dictionary } from '../draw/index.js';
 
 /** The core systems a mode wires together, handed in by App.svelte. */
 interface ModeContext {
@@ -14,6 +16,7 @@ interface ModeContext {
   enemies: Enemies;
   spells: SpellSystem;
   brush: Brush;
+  dictionary: Dictionary;
 }
 
 /**
@@ -35,6 +38,8 @@ export function setupMode(id: string, ctx: ModeContext): ModeController {
       return playground(ctx);
     case 'waves':
       return waves(ctx);
+    case 'dungeon':
+      return dungeon(ctx);
     case 'survivors':
     default:
       return survivors(ctx);
@@ -69,6 +74,16 @@ function waves({ app, world, enemies, brush }: ModeContext): ModeController {
   const director = new Waves(app, world, enemies, brush);
   return {
     director, // exposed on the dev handle for console/Playwright debugging
+    destroy: () => director.destroy(),
+    reset: () => director.reset()
+  };
+}
+
+/** Procedural room crawler: one active room simulates at a time. */
+function dungeon({ app, world, enemies, brush, dictionary }: ModeContext): ModeController {
+  const director = new Dungeon(app, world, enemies, brush, dictionary);
+  return {
+    director,
     destroy: () => director.destroy(),
     reset: () => director.reset()
   };

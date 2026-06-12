@@ -32,6 +32,13 @@ export const GAMEMODES: Gamemode[] = [
     desc: 'Wave defense - enemies pour from portals in escalating waves. No timer: cast a spell to summon each wave when you are ready, then clear it before calling the next.'
   },
   {
+    id: 'dungeon',
+    title: 'Dungeon',
+    accent: '#7ee0a2',
+    glyph: '[]',
+    desc: 'Room crawler - explore a procedural chain of gate fights, core-defense chambers, and floor inscriptions that teach new signs.'
+  },
+  {
     id: 'playground',
     title: 'Playground',
     accent: '#d9a441',

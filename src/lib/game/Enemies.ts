@@ -32,6 +32,20 @@ const WALL_AVOID_WEIGHT = 1.4; // how hard wall repulsion bends the steering (vs
 const COLLISION_SCALE = 0.8; // body collision radius as a fraction of the visual radius (forgiving vs walls)
 const WALL_EJECT_SLACK = 1; // px past the wall face an unstick pushes to, so it clears the boundary (not just touches)
 
+export interface EnemyObjective {
+  x: number;
+  y: number;
+  radius: number;
+  aggroRange: number;
+  active: boolean;
+  hitCooldownMs?: number;
+  onDamage: (amount: number, enemy: Enemy) => void;
+}
+
+type EnemyTarget =
+  | { kind: 'player'; x: number; y: number }
+  | { kind: 'objective'; x: number; y: number; objective: EnemyObjective };
+
 // Difficulty ramp over a run. Drawing a glyph takes seconds of standing still,
 // so the opening is calm: a grace period, then a slow trickle that tightens.
 const FIRST_SPAWN_DELAY = 5; // s of quiet before the first enemy
@@ -60,9 +74,11 @@ export class Enemies {
   // Flow field state (sized lazily from the tilemap).
   private _flowDir: Int8Array | null; // step direction per tile, toward the player
   private _flowDist: Uint16Array | null; // BFS depth (0xffff = unreachable)
-  private _flowPlayerTile: number;
+  private _flowTargetTile: number;
   private _flowAgeMs: number;
   private _hash: Map<string, Enemy[]>; // spatial hash: cellKey -> Enemy[]
+  private _objective: EnemyObjective | null;
+  private _objectiveHits: Map<number, number>;
   private _tick: (ticker: Ticker) => void;
 
   constructor(app: Application, world: World) {
@@ -77,10 +93,12 @@ export class Enemies {
     // Flow field state (sized lazily from the tilemap).
     this._flowDir = null;
     this._flowDist = null;
-    this._flowPlayerTile = -1;
+    this._flowTargetTile = -1;
     this._flowAgeMs = Infinity;
 
     this._hash = new Map();
+    this._objective = null;
+    this._objectiveHits = new Map();
 
     this._tick = (ticker) => this.update(ticker);
     app.ticker.add(this._tick);
@@ -88,6 +106,13 @@ export class Enemies {
 
   get tilemap(): Tilemap | null {
     return this.world.tilemap;
+  }
+
+  setObjective(objective: EnemyObjective | null) {
+    this._objective = objective;
+    this._objectiveHits.clear();
+    this._flowTargetTile = -1;
+    this._flowAgeMs = Infinity;
   }
 
   // --- spawning ------------------------------------------------------------
@@ -156,8 +181,9 @@ export class Enemies {
     const dist = this._flowDist.fill(0xffff);
     const dir = this._flowDir.fill(0);
 
-    const px = Math.floor(this.world.worldX / tm.tilePx);
-    const py = Math.floor(this.world.worldY / tm.tilePx);
+    const seed = this.flowSeed();
+    const px = Math.floor(seed.x / tm.tilePx);
+    const py = Math.floor(seed.y / tm.tilePx);
     if (!tm.isWalkableTile(px, py) && !tm.isFlowSeedTile(px, py)) return;
 
     const queue = new Int32Array(W * H);
@@ -190,7 +216,7 @@ export class Enemies {
         }
       }
     }
-    this._flowPlayerTile = start;
+    this._flowTargetTile = start;
     this._flowAgeMs = 0;
   }
 
@@ -208,12 +234,30 @@ export class Enemies {
     return true;
   }
 
+  private flowSeed(): Point {
+    const objective = this._objective;
+    if (objective?.active) return { x: objective.x, y: objective.y };
+    return { x: this.world.worldX, y: this.world.worldY };
+  }
+
+  private targetFor(e: Enemy): EnemyTarget {
+    const objective = this._objective;
+    if (objective?.active) {
+      const dx = this.world.worldX - e.x;
+      const dy = this.world.worldY - e.y;
+      if (Math.hypot(dx, dy) > objective.aggroRange) {
+        return { kind: 'objective', x: objective.x, y: objective.y, objective };
+      }
+    }
+    return { kind: 'player', x: this.world.worldX, y: this.world.worldY };
+  }
+
   /** Unit steering direction for an enemy: direct chase when clear, else the field. */
-  steeringFor(e: Enemy): Point {
-    const dxp = this.world.worldX - e.x;
-    const dyp = this.world.worldY - e.y;
+  steeringFor(e: Enemy, target: EnemyTarget = this.targetFor(e)): Point {
+    const dxp = target.x - e.x;
+    const dyp = target.y - e.y;
     const distP = Math.hypot(dxp, dyp) || 1;
-    if (this.lineClear(e.x, e.y, this.world.worldX, this.world.worldY)) {
+    if (this.lineClear(e.x, e.y, target.x, target.y)) {
       return { x: dxp / distP, y: dyp / distP };
     }
     // lineClear already short-circuits to true with no tilemap, so reaching here
@@ -441,9 +485,9 @@ export class Enemies {
     this._flowAgeMs += dtMS;
     const tm = this.tilemap;
     if (tm) {
-      const ptile =
-        Math.floor(this.world.worldY / tm.tilePx) * tm.width + Math.floor(this.world.worldX / tm.tilePx);
-      if (ptile !== this._flowPlayerTile || this._flowAgeMs > FLOW_RECOMPUTE_MS) this.computeFlow();
+      const seed = this.flowSeed();
+      const ptile = Math.floor(seed.y / tm.tilePx) * tm.width + Math.floor(seed.x / tm.tilePx);
+      if (ptile !== this._flowTargetTile || this._flowAgeMs > FLOW_RECOMPUTE_MS) this.computeFlow();
     }
 
     this.rebuildHash();
@@ -452,7 +496,8 @@ export class Enemies {
     for (const e of this.list) {
       if (e.dying) continue;
       const collision = { ignoreEnemyPassableRampartsForId: e.id };
-      const chase = this.steeringFor(e);
+      const target = this.targetFor(e);
+      const chase = this.steeringFor(e, target);
       // Bend the chase direction off any wall the body is grazing, so seekers
       // slide along bricks instead of wedging into them.
       const avoid = this.wallAvoidance(e);
@@ -479,7 +524,18 @@ export class Enemies {
 
       // Contact damage: touching the witch bites her (her invulnerability
       // window throttles repeat hits). Harmless enemies (dummies) never bite.
-      if (playerAlive && e.damage > 0) {
+      if (target.kind === 'objective' && e.damage > 0) {
+        const dx = e.x - target.x;
+        const dy = e.y - target.y;
+        const rr = e.radius + target.objective.radius;
+        if (dx * dx + dy * dy <= rr * rr) {
+          const nextHitAt = this._objectiveHits.get(e.id) ?? 0;
+          if (this.elapsedMs >= nextHitAt) {
+            target.objective.onDamage(e.damage, e);
+            this._objectiveHits.set(e.id, this.elapsedMs + (target.objective.hitCooldownMs ?? 800));
+          }
+        }
+      } else if (playerAlive && e.damage > 0) {
         const dx = e.x - this.world.worldX;
         const dy = e.y - this.world.worldY;
         const rr = e.radius + PLAYER_RADIUS;
@@ -528,6 +584,10 @@ export class Enemies {
     this.list = [];
     this.elapsedMs = 0;
     this.spawnTimer = FIRST_SPAWN_DELAY;
+    this._flowTargetTile = -1;
+    this._flowAgeMs = Infinity;
+    this._hash.clear();
+    this.setObjective(null);
   }
 
   destroy() {

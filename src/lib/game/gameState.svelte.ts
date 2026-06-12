@@ -2,6 +2,10 @@
  * Reactive survival-run state shared between the game systems (plain JS) and
  * the Svelte HUD. A singleton rune store, same pattern as progression.
  */
+import type { DungeonMapLinkSnapshot, DungeonMapRoomSnapshot, DungeonRoomType } from './dungeonMap.js';
+
+export type DungeonPhase = 'off' | 'explore' | 'waiting' | 'active' | 'complete';
+
 function createGameState() {
   let hp = $state(6);
   let maxHp = $state(6);
@@ -24,6 +28,16 @@ function createGameState() {
   // hidden, i.e. infinite mana. Capacity grows when a portal upgrade is collected.
   let mana = $state(0);
   let maxMana = $state(0);
+  let dungeonRoom = $state(0);
+  let dungeonRooms = $state(0);
+  let dungeonRoomType = $state<DungeonRoomType | null>(null);
+  let dungeonPhase = $state<DungeonPhase>('off');
+  let dungeonEnemiesLeft = $state(0);
+  let dungeonCoreHp = $state(0);
+  let dungeonCoreMaxHp = $state(0);
+  let dungeonMessage = $state('');
+  let dungeonMapRooms = $state<DungeonMapRoomSnapshot[]>([]);
+  let dungeonMapLinks = $state<DungeonMapLinkSnapshot[]>([]);
 
   return {
     get hp() { return hp; },
@@ -37,6 +51,16 @@ function createGameState() {
     get waveEnemiesLeft() { return waveEnemiesLeft; },
     get mana() { return mana; },
     get maxMana() { return maxMana; },
+    get dungeonRoom() { return dungeonRoom; },
+    get dungeonRooms() { return dungeonRooms; },
+    get dungeonRoomType() { return dungeonRoomType; },
+    get dungeonPhase() { return dungeonPhase; },
+    get dungeonEnemiesLeft() { return dungeonEnemiesLeft; },
+    get dungeonCoreHp() { return dungeonCoreHp; },
+    get dungeonCoreMaxHp() { return dungeonCoreMaxHp; },
+    get dungeonMessage() { return dungeonMessage; },
+    get dungeonMapRooms() { return dungeonMapRooms; },
+    get dungeonMapLinks() { return dungeonMapLinks; },
 
     setHp(value: number, max?: number) {
       hp = value;
@@ -68,6 +92,30 @@ function createGameState() {
       mana = value;
       if (max !== undefined) maxMana = max;
     },
+    setDungeonRoom(value: number, total: number, type: DungeonRoomType | null) {
+      dungeonRoom = value;
+      dungeonRooms = total;
+      dungeonRoomType = type;
+    },
+    setDungeonPhase(value: DungeonPhase, message = dungeonMessage) {
+      dungeonPhase = value;
+      dungeonMessage = message;
+    },
+    setDungeonEnemiesLeft(value: number) {
+      if (value !== dungeonEnemiesLeft) dungeonEnemiesLeft = value;
+    },
+    setDungeonCore(value: number, max: number) {
+      dungeonCoreHp = value;
+      dungeonCoreMaxHp = max;
+    },
+    clearDungeonCore() {
+      dungeonCoreHp = 0;
+      dungeonCoreMaxHp = 0;
+    },
+    setDungeonMap(rooms: DungeonMapRoomSnapshot[], links: DungeonMapLinkSnapshot[]) {
+      dungeonMapRooms = rooms;
+      dungeonMapLinks = links;
+    },
     reset() {
       kills = 0;
       seconds = 0;
@@ -79,6 +127,16 @@ function createGameState() {
       // Brush.resetMana() republishes these right after on restart (waves mode).
       mana = 0;
       maxMana = 0;
+      dungeonRoom = 0;
+      dungeonRooms = 0;
+      dungeonRoomType = null;
+      dungeonPhase = 'off';
+      dungeonEnemiesLeft = 0;
+      dungeonCoreHp = 0;
+      dungeonCoreMaxHp = 0;
+      dungeonMessage = '';
+      dungeonMapRooms = [];
+      dungeonMapLinks = [];
     }
   };
 }

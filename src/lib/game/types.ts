@@ -10,6 +10,7 @@ import type { Texture } from 'pixi.js';
 import type { Element, GlyphAST, Point, SpellIR } from '../draw/index.js';
 import type { Enemy } from './Enemy.js';
 import type { Waves } from './Waves.js';
+import type { Dungeon } from './Dungeon.js';
 
 // --- Loaded art -------------------------------------------------------------
 
@@ -147,11 +148,11 @@ export interface Gamemode {
  *  - destroy(): tear down anything the mode created (on unmount)
  *  - reset():   re-arm the mode for a restart (from the game-over retry)
  *  - dummy?:    the practice dummy, when a mode spawns one (dev handle)
- *  - director?: the Waves director, when a mode runs one (dev handle)
+ *  - director?: the mode director, when a mode runs one (dev handle)
  */
 export interface ModeController {
   destroy(): void;
   reset(): void;
   dummy?: Enemy;
-  director?: Waves;
+  director?: Waves | Dungeon;
 }

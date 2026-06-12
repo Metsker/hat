@@ -18,6 +18,8 @@
   import { progression } from './lib/game/progression.svelte.js';
   import Hud from './lib/ui/Hud.svelte';
   import WaveStatus from './lib/ui/WaveStatus.svelte';
+  import DungeonStatus from './lib/ui/DungeonStatus.svelte';
+  import DungeonMinimap from './lib/ui/DungeonMinimap.svelte';
   import FeedbackBanner from './lib/ui/FeedbackBanner.svelte';
   import Spellbook from './lib/ui/Spellbook.svelte';
   import DiagnosticsPanel from './lib/ui/DiagnosticsPanel.svelte';
@@ -124,6 +126,7 @@
         enemies: _enemies,
         spells: _spells,
         brush: _brush,
+        dictionary: dict,
       });
 
       game = { world: _world, enemies: _enemies, brush: _brush, mode: _mode };
@@ -166,10 +169,14 @@
 
 <main>
   <div class="stage" bind:this={stageEl}></div>
-  <FeedbackBanner spell={lastSpell} offset={modeId === 'waves'} />
+  <FeedbackBanner spell={lastSpell} offset={modeId === 'waves' || modeId === 'dungeon'} />
   <Hud />
   {#if modeId === 'waves'}
     <WaveStatus />
+  {/if}
+  {#if modeId === 'dungeon'}
+    <DungeonStatus />
+    <DungeonMinimap />
   {/if}
   <Pause onResume={() => setPaused(false)} onRestart={restart} />
   <GameOver onRestart={restart} />
