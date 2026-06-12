@@ -252,6 +252,17 @@ export class Enemies {
     return { kind: 'player', x: this.world.worldX, y: this.world.worldY };
   }
 
+  private targetRadius(target: EnemyTarget): number {
+    return target.kind === 'objective' ? target.objective.radius : PLAYER_RADIUS;
+  }
+
+  private touchingTarget(e: Enemy, target: EnemyTarget): boolean {
+    const dx = target.x - e.x;
+    const dy = target.y - e.y;
+    const rr = e.radius + this.targetRadius(target);
+    return dx * dx + dy * dy <= rr * rr;
+  }
+
   /** Unit steering direction for an enemy: direct chase when clear, else the field. */
   steeringFor(e: Enemy, target: EnemyTarget = this.targetFor(e)): Point {
     const dxp = target.x - e.x;
@@ -497,14 +508,18 @@ export class Enemies {
       if (e.dying) continue;
       const collision = { ignoreEnemyPassableRampartsForId: e.id };
       const target = this.targetFor(e);
-      const chase = this.steeringFor(e, target);
-      // Bend the chase direction off any wall the body is grazing, so seekers
-      // slide along bricks instead of wedging into them.
-      const avoid = this.wallAvoidance(e);
-      const sx = chase.x + avoid.x;
-      const sy = chase.y + avoid.y;
-      const sm = Math.hypot(sx, sy);
-      const desired = sm > 1e-4 ? { x: sx / sm, y: sy / sm } : chase;
+      const touchingTarget = this.touchingTarget(e, target);
+      const desired = (() => {
+        if (touchingTarget) return { x: 0, y: 0 };
+        const chase = this.steeringFor(e, target);
+        // Bend the chase direction off any wall the body is grazing, so seekers
+        // slide along bricks instead of wedging into them.
+        const avoid = this.wallAvoidance(e);
+        const sx = chase.x + avoid.x;
+        const sy = chase.y + avoid.y;
+        const sm = Math.hypot(sx, sy);
+        return sm > 1e-4 ? { x: sx / sm, y: sy / sm } : chase;
+      })();
       const sep = this.separation(e);
       const move = e.steer(desired, dtMS, this.elapsedMs);
       const dt = dtMS / 1000;
@@ -525,10 +540,7 @@ export class Enemies {
       // Contact damage: touching the witch bites her (her invulnerability
       // window throttles repeat hits). Harmless enemies (dummies) never bite.
       if (target.kind === 'objective' && e.damage > 0) {
-        const dx = e.x - target.x;
-        const dy = e.y - target.y;
-        const rr = e.radius + target.objective.radius;
-        if (dx * dx + dy * dy <= rr * rr) {
+        if (this.touchingTarget(e, target)) {
           const nextHitAt = this._objectiveHits.get(e.id) ?? 0;
           if (this.elapsedMs >= nextHitAt) {
             target.objective.onDamage(e.damage, e);
@@ -536,10 +548,7 @@ export class Enemies {
           }
         }
       } else if (playerAlive && e.damage > 0) {
-        const dx = e.x - this.world.worldX;
-        const dy = e.y - this.world.worldY;
-        const rr = e.radius + PLAYER_RADIUS;
-        if (dx * dx + dy * dy <= rr * rr) {
+        if (this.touchingTarget(e, target)) {
           if (this.world.player.hurt(e.damage)) {
             gameState.setGameOver(true);
           }
