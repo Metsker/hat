@@ -946,12 +946,12 @@ export class Brush {
       e.preventDefault();
       this.clearAll();
     } else if (e.code === 'Space') {
-      // Waves: SPACE arms every prepared (sealed) spell into a live trap and
-      // summons the wave. No-op outside waves, where sealing already fires.
+      // Waves: SPACE arms every prepared (sealed) spell into a live trap and, only
+      // if at least one armed, summons the wave - you can't start a wave undefended.
+      // No-op outside waves, where sealing already fires.
       if (!this.trapMode) return;
       e.preventDefault();
-      this.arm();
-      this.onArm?.();
+      if (this.arm() > 0) this.onArm?.();
     }
   }
 
