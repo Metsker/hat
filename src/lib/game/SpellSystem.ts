@@ -90,7 +90,7 @@ const BLAST_KNOCKBACK = 520;
 
 const SPLIT_FAN_DEG = 14; // angular gap between fanned bolts
 const SEEK_RANGE = 920; // px; how far a homing bolt looks for prey
-const SEEK_TURN = 0.16; // per-frame steering blend toward the target
+const SEEK_TURN = 0.08; // per-frame steering blend toward the target (gentle arc, not a hard turn)
 const ECHO_MAX = 3; // echo repeats cap, however many echo signs are stacked
 const ECHO_GAP_MS = 380;
 const ORBIT_RADIUS = 184; // px around the witch

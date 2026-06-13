@@ -126,7 +126,10 @@ const CAST_FADE_MS = 520; // then the whole seal fades out over this long before
 // is faster than a one-shot cast (a trap is a turret, not a single discharge),
 // and it recharges briefly between volleys. Both are tuned in Slice 4 (feel).
 const TRAP_INTERVAL_MS = 340; // per-node beat within a standing trap's volley
-const TRAP_RECHARGE_MS = 700; // a trap holds its ring lit this long between volleys, then re-fires
+// A long fixed recharge between volleys makes the volley SIZE (one bolt per wrap
+// node) the dominant DPS lever: a bigger wrap fires more bolts per cooldown, so
+// node count matters far more than with a short recharge.
+const TRAP_RECHARGE_MS = 1800; // a trap holds its ring lit this long between volleys, then re-fires
 const AREA_BLAST_MS = 320; // undirected in-area explosion fade
 const AREA_BLAST_SCALE = 2.3; // bigger than a projectile orb - it's an area hit
 const NODE_SPARK_MS = 260; // the little flash as a consumed wrap node winks out
