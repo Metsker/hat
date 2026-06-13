@@ -28,6 +28,10 @@ function createGameState() {
   // hidden, i.e. infinite mana. Capacity grows when a portal upgrade is collected.
   let mana = $state(0);
   let maxMana = $state(0);
+  let reservedInk = $state(0);
+  let activeTowers = $state(0);
+  let towerHp = $state(0);
+  let towerMaxHp = $state(0);
   let dungeonRoom = $state(0);
   let dungeonRooms = $state(0);
   let dungeonRoomType = $state<DungeonRoomType | null>(null);
@@ -51,6 +55,10 @@ function createGameState() {
     get waveEnemiesLeft() { return waveEnemiesLeft; },
     get mana() { return mana; },
     get maxMana() { return maxMana; },
+    get reservedInk() { return reservedInk; },
+    get activeTowers() { return activeTowers; },
+    get towerHp() { return towerHp; },
+    get towerMaxHp() { return towerMaxHp; },
     get dungeonRoom() { return dungeonRoom; },
     get dungeonRooms() { return dungeonRooms; },
     get dungeonRoomType() { return dungeonRoomType; },
@@ -92,6 +100,12 @@ function createGameState() {
       mana = value;
       if (max !== undefined) maxMana = max;
     },
+    setTowerStats(count: number, reserved: number, hp: number, max: number) {
+      activeTowers = count;
+      reservedInk = reserved;
+      towerHp = hp;
+      towerMaxHp = max;
+    },
     setDungeonRoom(value: number, total: number, type: DungeonRoomType | null) {
       dungeonRoom = value;
       dungeonRooms = total;
@@ -127,6 +141,10 @@ function createGameState() {
       // Brush.resetMana() republishes these right after on restart (waves mode).
       mana = 0;
       maxMana = 0;
+      reservedInk = 0;
+      activeTowers = 0;
+      towerHp = 0;
+      towerMaxHp = 0;
       dungeonRoom = 0;
       dungeonRooms = 0;
       dungeonRoomType = null;

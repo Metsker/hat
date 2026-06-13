@@ -8,7 +8,7 @@ import { GLYPH_WARNINGS } from "../src/lib/draw/parser/glyphWarnings.js";
 function glyphAST({
   ringComplete = false,
   primarySigil = true,
-  element = "fire",
+  element = "sun",
   omitElement = false,
   signs = [],
   unsupportedMultipleRings = [],
@@ -34,7 +34,7 @@ function glyphAST({
     },
     primarySigil: primarySigil
       ? {
-          id: "fire",
+          id: "sun",
           ...elementFields,
           confidence: 0.91,
           sizeNorm: 0.2,
@@ -212,7 +212,7 @@ test("compiles balanced levitation signs as zero-gravity suspension", () => {
   const spellIR = compileSpell({
     glyphAST: glyphAST({
       ringComplete: true,
-      element: "water",
+      element: "moon",
       signs: levitationSigns
     }),
     config: CONFIG
@@ -278,7 +278,7 @@ test("keeps independent manifestations active in the same spell", () => {
   const spellIR = compileSpell({
     glyphAST: glyphAST({
       ringComplete: true,
-      element: "water",
+      element: "moon",
       signs
     }),
     config: CONFIG
@@ -309,7 +309,7 @@ test("rejects missing or unsupported primary elements", () => {
     config: CONFIG
   });
   const unsupportedElement = compileSpell({
-    glyphAST: glyphAST({ ringComplete: true, element: "moon" }),
+    glyphAST: glyphAST({ ringComplete: true, element: "fire" }),
     config: CONFIG
   });
 
@@ -353,10 +353,10 @@ test("rejects unsupported multiple sigils", () => {
       ...glyphAST({ ringComplete: true }),
       unsupportedMultipleSigils: [
         {
-          id: "water",
+          id: "moon",
           kind: "sigil",
           confidence: 0.87,
-          element: "water",
+          element: "moon",
           strokeIds: ["s3"]
         }
       ]

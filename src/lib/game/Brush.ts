@@ -18,11 +18,12 @@ import { FxLayer } from './fx/FxLayer.js';
 import { gameState } from './gameState.svelte.js';
 import { floorTraceFromWorldPoints } from './floorTrace.js';
 import { activeShapeNodeCount, wouldExceedShapeMana } from './manaBudget.js';
+import { ELEMENT_COLORS } from './elements.js';
 import type { FederatedPointerEvent, StrokeInput, StrokeStyle } from 'pixi.js';
 import type { World } from './World.js';
 import type { CastHandler, CastUnit, SpellResult } from './types.js';
 import type { SealedGroup } from '../draw/parser/composition.js';
-import type { Dictionary, Element, GlyphAST, GridNode, Point, SpellIR, Trace } from '../draw/index.js';
+import type { Dictionary, GlyphAST, GridNode, Point, SpellIR, Trace } from '../draw/index.js';
 
 /** Brush constructor options. */
 interface BrushOptions {
@@ -30,6 +31,7 @@ interface BrushOptions {
   onSpell?: (s: SpellResult) => void;
   world?: World | null;
   castHandler?: CastHandler;
+  eraseTowerAt?: (x: number, y: number, radius: number) => boolean;
 }
 
 /** The ink layers a dirty flag can mark for the next render pass. */
@@ -61,6 +63,7 @@ interface Barrage {
   interval: number;
   elapsed: number;
   wholeWrap: boolean;
+  reservedInk: number;
 }
 
 interface FireNodeOptions {
@@ -97,15 +100,8 @@ const NODE_GLOW_STEPS: ReadonlyArray<{ scale: number; alpha: number }> = [
   { scale: 1.2, alpha: 0.12 }
 ];
 
-// Projectile (fireball) FX defaults. A directed spell launches an orb from the
-// wrap centre along the spell's aim; an undirected spell detonates in-area.
-const ELEMENT_COLORS: Record<Element, number> = {
-  fire: 0xff6a2c,
-  water: 0x46a8ff,
-  wind: 0x86e6bd,
-  earth: 0xc6924a,
-  light: 0xffe7a0
-};
+// Projectile / tower FX defaults. A directed spell launches along the spell's
+// aim; an undirected spell resolves in-area.
 const PROJECTILE_RADIUS = 26; // px orb radius at effectScale 1
 const PROJECTILE_SPEED = 1.7; // px per ms, baseline (scaled by force)
 const PROJECTILE_MIN_DIST = 720; // px travelled at range 0
@@ -210,6 +206,7 @@ export class Brush {
   onCast?: () => void;
   world: World | null;
   castHandler: CastHandler;
+  eraseTowerAt: (x: number, y: number, radius: number) => boolean;
   /**
    * Pixel position of grid node (0,0). It tracks the camera (plus a half-tile
    * offset, so nodes centre on tiles) and thus lives in world space.
@@ -265,12 +262,13 @@ export class Brush {
   private _updateTick: (ticker: Ticker) => void;
   private _renderTick: () => void;
 
-  constructor(app: Application, { dictionary, onSpell, world, castHandler }: BrushOptions) {
+  constructor(app: Application, { dictionary, onSpell, world, castHandler, eraseTowerAt }: BrushOptions) {
     this.app = app;
     this.dictionary = dictionary;
     this.onSpell = onSpell;
     this.world = world ?? null;
     this.castHandler = castHandler ?? ((unit) => this.defaultCastFx(unit));
+    this.eraseTowerAt = eraseTowerAt ?? (() => false);
 
     this.anchor = this.world
       ? this.cameraAnchor()
@@ -513,13 +511,33 @@ export class Brush {
     }
 
     if (this.manaLimited) {
-      if (this.manaMode === 'shape' && activeShapeNodeCount(this.strokes, trace) > this.maxMana) return false;
-      if (this.manaMode === 'total' && uniqueTraceNodes([...this.strokes, trace]).length > this.maxMana) return false;
+      const availableCapacity = this.availableManaCapacity();
+      if (this.manaMode === 'shape' && activeShapeNodeCount(this.strokes, trace) > availableCapacity) return false;
+      if (this.manaMode === 'total' && uniqueTraceNodes([...this.strokes, trace]).length > availableCapacity) return false;
     }
 
     this.strokes = addStroke(this.strokes, trace);
     this.recompute();
     return true;
+  }
+
+  /** Snapshot the pending ink graph as grid nodes, for a caller to persist and restore later. */
+  exportStrokes(): Trace[] {
+    return this.strokes.map((stroke) => stroke.map((node) => ({ ...node })));
+  }
+
+  /**
+   * Replace the pending ink with a saved snapshot - used to restore a drawing the
+   * player left on a floor they have walked back into. Grid nodes are absolute in
+   * the room's tile space, so the ink lands back on exactly the tiles it was on.
+   */
+  restoreStrokes(strokes: Trace[]) {
+    this.strokes = strokes.map((stroke) => stroke.map((node) => ({ ...node })));
+    this.tip = null;
+    this.visited = [];
+    this.recompute();
+    this.markDirty('grid', 'strokes');
+    this.publishMana();
   }
 
   /** Screen (global) pointer position -> world-space point, fixed to the lattice as it scrolls. */
@@ -530,6 +548,13 @@ export class Brush {
   /** A screen point -> the cast-FX layer's local frame (which is pinned to the anchor). */
   fxLocal(pt: Point): Point {
     return { x: pt.x - this.castFx.position.x, y: pt.y - this.castFx.position.y };
+  }
+
+  /** A screen point -> world/camera-front local frame, where towers live. */
+  worldLocal(pt: Point): Point {
+    const w = this.world;
+    if (!w) return this.worldPoint(pt.x, pt.y);
+    return { x: pt.x - w.cameraFront.x, y: pt.y - w.cameraFront.y };
   }
 
   /**
@@ -625,8 +650,9 @@ export class Brush {
     // shape the active stroke would produce. Closing a loop over an existing node
     // costs nothing in either mode.
     if (this.manaLimited) {
-      if (this.manaMode === 'total' && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) return;
-      if (this.manaMode === 'shape' && wouldExceedShapeMana(this.strokes, this.visited, node, this.maxMana)) return;
+      const availableCapacity = this.availableManaCapacity();
+      if (this.manaMode === 'total' && !this.isNodeBound(c, r) && this.boundNodeCount() >= availableCapacity) return;
+      if (this.manaMode === 'shape' && wouldExceedShapeMana(this.strokes, this.visited, node, availableCapacity)) return;
     }
     this.visited.push(node);
     if (traceDetachesDrawingPointer(this.strokes, this.visited)) this.detachDrawingPointer();
@@ -674,11 +700,15 @@ export class Brush {
     return false;
   }
 
-  /** Push available mana (capacity - bound nodes) to the HUD; skipped if unchanged. */
-  private publishMana() {
+  private availableManaCapacity(): number {
+    return Math.max(0, this.maxMana - gameState.reservedInk);
+  }
+
+  /** Push available mana (capacity - tower-reserved ink - bound nodes) to the HUD; skipped if unchanged. */
+  publishMana() {
     if (!this.manaLimited) return;
     const spent = this.manaMode === 'shape' ? activeShapeNodeCount(this.strokes, this.visited) : this.boundNodeCount();
-    const avail = this.maxMana - spent;
+    const avail = Math.max(0, this.availableManaCapacity() - spent);
     if (avail !== gameState.mana || this.maxMana !== gameState.maxMana) {
       gameState.setMana(avail, this.maxMana);
     }
@@ -803,6 +833,8 @@ export class Brush {
    * deleting either. Returns whether anything changed.
    */
   erasePointAt(x: number, y: number): boolean {
+    const p = this.worldLocal({ x, y });
+    if (this.eraseTowerAt(p.x, p.y, ERASE_RADIUS)) return true;
     if (this.eraseAt(x, y)) return true;
     return this.eraseEdgeAt(x, y);
   }
@@ -1169,13 +1201,14 @@ export class Brush {
       aim,
       directed: Math.hypot(aim.x, aim.y) >= 1e-3,
       ir,
-      color: ELEMENT_COLORS[ir.element ?? 'fire'],
+      color: ELEMENT_COLORS[ir.element ?? 'sun'],
       radius: PROJECTILE_RADIUS * (ir.effectScale ?? 1),
       distance: PROJECTILE_MIN_DIST + (ir.range ?? 0) * PROJECTILE_RANGE_DIST,
       speed: PROJECTILE_SPEED * (0.7 + (ir.force ?? 0) * 0.6),
       interval,
       elapsed: interval, // fire/fill the first visual node immediately
-      wholeWrap
+      wholeWrap,
+      reservedInk: uniqueTraceNodes([...group.inner, group.wrap]).length
     });
     this._nextBarrageId += 1;
 
@@ -1256,6 +1289,8 @@ export class Brush {
       castId: b.id,
       completesCast,
       completionDelayMs,
+      castDurationMs: b.wrapNodes.length * b.interval,
+      castPulseIntervalMs: b.interval,
       resolveEffect,
       showNodeSpark,
       originKind: 'sigil',
@@ -1264,13 +1299,15 @@ export class Brush {
       // Undirected damage emanates from the sigil itself, not the wrap: every
       // unit detonates on the sigil centre, so the wrap ring is just animation.
       inside: { x: b.origin.x, y: b.origin.y },
+      wrapPoints: b.wrapNodes.map((wrapNode) => this.fxLocal(this.nodePx(wrapNode.c, wrapNode.r))),
       aim: { x: b.aim.x / mag, y: b.aim.y / mag },
       ir: b.ir,
-      element: b.ir?.element ?? 'fire',
+      element: b.ir?.element ?? 'sun',
       color: b.color,
       radius: b.radius,
       distance: b.distance,
-      speed: b.speed
+      speed: b.speed,
+      reservedInk: b.reservedInk
     };
     this.castHandler(unit);
   }
@@ -1492,6 +1529,21 @@ export class Brush {
       b.resolved = b.wrapNodes.length; // stop pending hidden wrap-burst work
       b.holdElapsed = Math.max(b.holdElapsed, CAST_HOLD_MS); // skip the hold, fade now
     }
+    this.markDirty('casts');
+  }
+
+  /**
+   * Dissolve a single casting seal by its barrage id - used when its tower
+   * breaks or is erased, so the drawn ring + progress line fade off the map
+   * with it instead of lingering to the barrage's natural completion. No-op if
+   * the barrage already finished; stepCasts advances the fade and drops it.
+   */
+  fadeOutCast(castId: number) {
+    const b = this.barrages.find((barrage) => barrage.id === castId);
+    if (!b) return;
+    b.fired = b.wrapNodes.length;
+    b.resolved = b.wrapNodes.length;
+    b.holdElapsed = Math.max(b.holdElapsed, CAST_HOLD_MS);
     this.markDirty('casts');
   }
 

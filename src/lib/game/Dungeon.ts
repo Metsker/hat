@@ -5,6 +5,7 @@ import { Gates } from './Gates.js';
 import { ManaPickups } from './ManaPickups.js';
 import { Tilemap } from './Tilemap.js';
 import { waveComposition } from './Waves.js';
+import { randomElement } from './elements.js';
 import {
   buildDungeonRoomLevel,
   dungeonDoorPoint,
@@ -19,10 +20,11 @@ import type { Application, Ticker } from 'pixi.js';
 import type { World } from './World.js';
 import type { Enemies, EnemyObjective } from './Enemies.js';
 import type { Brush } from './Brush.js';
+import type { SpellSystem } from './SpellSystem.js';
 import type { DungeonDirection, DungeonMap, DungeonRoom, DungeonRoomType } from './dungeonMap.js';
 import type { Enemy } from './Enemy.js';
 import type { EnemyKind, Level } from './types.js';
-import type { Dictionary, Point, SignEntry } from '../draw/index.js';
+import type { Dictionary, Point, SignEntry, Trace } from '../draw/index.js';
 
 type RoomPhase = 'explore' | 'waiting' | 'active' | 'complete';
 
@@ -633,9 +635,12 @@ export class Dungeon {
   private world: World;
   private enemies: Enemies;
   private brush: Brush;
+  private spells: SpellSystem;
   private signs: SignEntry[];
   private map: DungeonMap;
   private currentRoomId = 0;
+  /** Hand-drawn ink the player left in each room, keyed by room id, restored on return. */
+  private savedInk = new Map<number, Trace[]>();
   private phase: RoomPhase = 'explore';
   private gates: Gates;
   private pickups: ManaPickups;
@@ -647,11 +652,12 @@ export class Dungeon {
   private exitCooldownMs = 0;
   private _tick: (ticker: Ticker) => void;
 
-  constructor(app: Application, world: World, enemies: Enemies, brush: Brush, dictionary: Dictionary) {
+  constructor(app: Application, world: World, enemies: Enemies, brush: Brush, dictionary: Dictionary, spells: SpellSystem) {
     this.app = app;
     this.world = world;
     this.enemies = enemies;
     this.brush = brush;
+    this.spells = spells;
     this.signs = dictionary.signs ?? [];
     this.map = generateDungeonMap({ roomCount: ROOM_COUNT, signIds: this.signs.map((s) => s.id) });
     this.gates = new Gates(app, world);
@@ -673,6 +679,7 @@ export class Dungeon {
     this.map = generateDungeonMap({ roomCount: ROOM_COUNT, signIds: this.signs.map((s) => s.id) });
     this.currentRoomId = this.map.startId;
     this.brush.resetMana();
+    this.savedInk.clear(); // a fresh dungeon forgets every prior room's drawings
     this.loadRoom(this.map.startId, null);
   }
 
@@ -685,6 +692,9 @@ export class Dungeon {
   private loadRoom(id: number, enteredFrom: DungeonDirection | null) {
     const room = this.map.rooms[id];
     if (!room) return;
+    // Persist the leaving room's hand-drawn ink before it is cleared, so it
+    // reappears on return. (Skip the initial load, where id === current room.)
+    if (id !== this.currentRoomId) this.savedInk.set(this.currentRoomId, this.brush.exportStrokes());
     this.clearRoomRuntime();
     this.currentRoomId = id;
     room.explored = true;
@@ -739,6 +749,12 @@ export class Dungeon {
         avoid
       });
     }
+
+    // Restore any ink the player left in this room on a prior visit, laid over the
+    // fresh room. A sign room's freshly-seeded inscription is already part of the
+    // snapshot, so this brings that back too.
+    const savedInk = this.savedInk.get(id);
+    if (savedInk) this.brush.restoreStrokes(savedInk);
 
     this.exits.setRoom(room, level, this.exitsUnlocked());
     this.publishRoomStatus();
@@ -800,8 +816,9 @@ export class Dungeon {
     for (let i = 0; i < this.gates.activeCount; i += 1) {
       const kind = this.queue.shift();
       if (kind === undefined) break;
-      const p = this.gates.nextSpawn() ?? { x: this.world.worldX, y: this.world.worldY };
-      this.enemies.spawn(kind, p.x, p.y);
+      const fallback = { x: this.world.worldX, y: this.world.worldY, element: randomElement() };
+      const p = this.gates.nextSpawn() ?? fallback;
+      this.enemies.spawn(kind, p.x, p.y, p.element);
     }
     this.streamMs = STREAM_INTERVAL_MS;
   }
@@ -866,6 +883,7 @@ export class Dungeon {
   }
 
   private clearRoomRuntime() {
+    this.spells.clearTowers(); // spell towers belong to the room being left - don't carry them over
     this.gates.reset();
     this.pickups.reset();
     this.core?.destroy();

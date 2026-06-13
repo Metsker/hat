@@ -80,8 +80,8 @@ function waves({ app, world, enemies, brush }: ModeContext): ModeController {
 }
 
 /** Procedural room crawler: one active room simulates at a time. */
-function dungeon({ app, world, enemies, brush, dictionary }: ModeContext): ModeController {
-  const director = new Dungeon(app, world, enemies, brush, dictionary);
+function dungeon({ app, world, enemies, spells, brush, dictionary }: ModeContext): ModeController {
+  const director = new Dungeon(app, world, enemies, brush, dictionary, spells);
   return {
     director,
     destroy: () => director.destroy(),

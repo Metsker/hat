@@ -12,16 +12,28 @@ _Avoid_: seal, rune, drawing, pattern
 The magical effect a completed glyph produces. A glyph is recognised and, if it matches a known glyph, casts its spell.
 _Avoid_: ability, power
 
+**Tower**:
+A destructible magical construct created by a spell and anchored at the sigil's centre. Enemies can target and destroy towers; towers also expire naturally or can be erased with the brush, refunding their bound ink in each case. Sun and Moon towers block enemies and the player, while Void towers do not.
+_Avoid_: turret, minion, focus
+
 **Sigil**:
-The single central mark of a glyph - the element that determines the spell's nature (e.g. fire, wind, light). One per glyph, in the centre.
+The single central mark of a glyph - the element-bearing mark that determines the spell's nature (Sun, Moon, or Void). One per glyph, in the centre.
 _Avoid_: element, symbol, rune
 
+**Element**:
+One of the three celestial spell natures: Sun, Moon, or Void. Elements form a cycle of advantage: Sun overcomes Void, Void overcomes Moon, and Moon overcomes Sun.
+_Avoid_: school, damage type
+
+**Blessing**:
+An enemy's aligned element. In the elemental cycle, attacks are strong against the element they overcome, weak against the element that overcomes them, and neutral against the same element.
+_Avoid_: affinity, type, aura
+
 **Sign**:
-A modifier mark arranged *around* the central sigil; it shapes how the spell manifests. A sign is read both by its shape (which modifier it is) and by its angular position around the sigil (which sets the spell's direction). A glyph may have several signs.
+A modifier mark arranged *around* the central sigil; it shapes how the spell manifests. A sign is read both by its shape (which modifier it is) and by its angular position around the sigil; Direction signs fix the tower's emission direction. A glyph may have several signs.
 _Avoid_: sigil (the surrounding marks are Signs, not sigils), keystone, modifier, tag
 
 **Ring**:
-The enclosing loop the player draws with the brush around a glyph's inner marks. Closing the ring around the marks is the commit action: it triggers evaluation of the *enclosed marks only* - the ring itself is not matched. The ring's size scales the resulting spell's power *and* reach (how far its effect extends from the ring along the Direction sign).
+The enclosing loop the player draws with the brush around a glyph's inner marks. Closing the ring around the marks is the commit action: it triggers evaluation of the *enclosed marks only* - the ring itself is not matched. The ring's size scales the resulting tower's power, reach, durability, and lifetime.
 _Avoid_: circle, loop, enclosure
 
 **Mark**:
@@ -33,7 +45,7 @@ The drawing cursor, leashed within a short range around the character (it hard-c
 _Avoid_: cursor, pen, stylus, pointer
 
 **Ink**:
-The drawing resource, drawn from a limited capacity. Ink is not permanently consumed - it is bound in the wet marks on the floor and refunded when a glyph is cast or erased. Capacity therefore caps the largest glyph drawable at once and how much can be pre-staged, not how often the player casts. Capacity can be raised by upgrades found later, making ink its own progression gate (a wide gap may need more ink than you currently hold).
+The drawing resource, drawn from a limited capacity. Ink is not permanently consumed - it is bound in wet marks on the floor, then remains bound in any tower created by the glyph until that tower is destroyed or expires. Capacity therefore caps the largest glyph drawable at once, how much can be pre-staged, and how many active towers the player can sustain.
 _Avoid_: mana, energy, magic
 
 **Spellbook**:
@@ -42,7 +54,11 @@ _Avoid_: grimoire, codex, journal
 
 **Gate**:
 Something that blocks progress until the right spell is cast at it (a pit needing levitation, water needing freezing). The lock is *knowledge*: a gate opens once the player has learned and can correctly draw the required glyph.
-_Avoid_: barrier, lock, obstacle
+_Avoid_: barrier, lock, obstacle, spawn gate
+
+**Spawn Gate**:
+A combat portal that releases enemies into a room. Each spawn gate has an element, and enemies emerging from it inherit that element as their blessing.
+_Avoid_: gate, spawner, portal
 
 **Inscription**:
 A glyph drawn into the environment - a wall mural, a carving, a scroll - that the player copies into the spellbook to learn it. The in-world source of knowledge.

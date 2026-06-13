@@ -2,10 +2,11 @@ import { Application, Ticker } from 'pixi.js';
 import { Enemy, ENEMY_TYPES } from './Enemy.js';
 import { PLAYER_RADIUS } from './Player.js';
 import { gameState } from './gameState.svelte.js';
+import { elementDamageMultiplier, randomElement } from './elements.js';
 import type { World } from './World.js';
 import type { Tilemap } from './Tilemap.js';
 import type { EnemyKind } from './types.js';
-import type { Point } from '../draw/index.js';
+import type { Element, Point } from '../draw/index.js';
 
 /**
  * The horde: spawning, pathfinding, separation, contact damage, and death
@@ -38,6 +39,7 @@ export interface EnemyObjective {
   radius: number;
   aggroRange: number;
   active: boolean;
+  element?: Element | null;
   hitCooldownMs?: number;
   onDamage: (amount: number, enemy: Enemy) => void;
 }
@@ -77,8 +79,8 @@ export class Enemies {
   private _flowTargetTile: number;
   private _flowAgeMs: number;
   private _hash: Map<string, Enemy[]>; // spatial hash: cellKey -> Enemy[]
-  private _objective: EnemyObjective | null;
-  private _objectiveHits: Map<number, number>;
+  private _objectives: EnemyObjective[];
+  private _objectiveHits: Map<string, number>;
   private _tick: (ticker: Ticker) => void;
 
   constructor(app: Application, world: World) {
@@ -97,7 +99,7 @@ export class Enemies {
     this._flowAgeMs = Infinity;
 
     this._hash = new Map();
-    this._objective = null;
+    this._objectives = [];
     this._objectiveHits = new Map();
 
     this._tick = (ticker) => this.update(ticker);
@@ -109,7 +111,11 @@ export class Enemies {
   }
 
   setObjective(objective: EnemyObjective | null) {
-    this._objective = objective;
+    this.setObjectives(objective ? [objective] : []);
+  }
+
+  setObjectives(objectives: EnemyObjective[]) {
+    this._objectives = objectives;
     this._objectiveHits.clear();
     this._flowTargetTile = -1;
     this._flowAgeMs = Infinity;
@@ -144,8 +150,8 @@ export class Enemies {
     return null; // map edge everywhere off-screen; skip this beat
   }
 
-  spawn(kind: EnemyKind, x: number, y: number): Enemy {
-    const enemy = new Enemy(kind, this.world.assets.enemies[kind], x, y);
+  spawn(kind: EnemyKind, x: number, y: number, blessing: Element | null = null): Enemy {
+    const enemy = new Enemy(kind, this.world.assets.enemies[kind], x, y, blessing);
     this.list.push(enemy);
     this.world.entities.addChild(enemy.sprite);
     return enemy;
@@ -235,21 +241,43 @@ export class Enemies {
   }
 
   private flowSeed(): Point {
-    const objective = this._objective;
+    const objective = this.closestObjectiveToPlayer();
     if (objective?.active) return { x: objective.x, y: objective.y };
     return { x: this.world.worldX, y: this.world.worldY };
   }
 
-  private targetFor(e: Enemy): EnemyTarget {
-    const objective = this._objective;
-    if (objective?.active) {
-      const dx = this.world.worldX - e.x;
-      const dy = this.world.worldY - e.y;
-      if (Math.hypot(dx, dy) > objective.aggroRange) {
-        return { kind: 'objective', x: objective.x, y: objective.y, objective };
+  private closestObjectiveToPlayer(): EnemyObjective | null {
+    let best: EnemyObjective | null = null;
+    let bestD2 = Infinity;
+    for (const objective of this._objectives) {
+      if (!objective.active) continue;
+      const dx = objective.x - this.world.worldX;
+      const dy = objective.y - this.world.worldY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = objective;
       }
     }
-    return { kind: 'player', x: this.world.worldX, y: this.world.worldY };
+    return best;
+  }
+
+  private targetFor(e: Enemy): EnemyTarget {
+    let bestTarget: EnemyTarget = { kind: 'player', x: this.world.worldX, y: this.world.worldY };
+    let bestScore = Math.hypot(this.world.worldX - e.x, this.world.worldY - e.y);
+    for (const objective of this._objectives) {
+      if (!objective.active) continue;
+      const dist = Math.hypot(objective.x - e.x, objective.y - e.y);
+      if (dist > objective.aggroRange) continue;
+      const mult = elementDamageMultiplier(e.blessing, objective.element);
+      const bias = mult > 1 ? 1.35 : mult < 1 ? 0.8 : 1;
+      const score = dist / bias;
+      if (score < bestScore) {
+        bestScore = score;
+        bestTarget = { kind: 'objective', x: objective.x, y: objective.y, objective };
+      }
+    }
+    return bestTarget;
   }
 
   private targetRadius(target: EnemyTarget): number {
@@ -486,7 +514,7 @@ export class Enemies {
       if (this.spawnTimer <= 0 && alive < ramp.maxAlive) {
         for (let i = 0; i < ramp.batch && alive + i < ramp.maxAlive; i += 1) {
           const p = this.spawnPoint();
-          if (p) this.spawn(pickKind(sec), p.x, p.y);
+          if (p) this.spawn(pickKind(sec), p.x, p.y, randomElement());
         }
         this.spawnTimer = ramp.interval;
       }
@@ -541,10 +569,12 @@ export class Enemies {
       // window throttles repeat hits). Harmless enemies (dummies) never bite.
       if (target.kind === 'objective' && e.damage > 0) {
         if (this.touchingTarget(e, target)) {
-          const nextHitAt = this._objectiveHits.get(e.id) ?? 0;
+          const hitKey = `${e.id}:${this._objectives.indexOf(target.objective)}`;
+          const nextHitAt = this._objectiveHits.get(hitKey) ?? 0;
           if (this.elapsedMs >= nextHitAt) {
-            target.objective.onDamage(e.damage, e);
-            this._objectiveHits.set(e.id, this.elapsedMs + (target.objective.hitCooldownMs ?? 800));
+            const amount = e.damage * elementDamageMultiplier(e.blessing, target.objective.element);
+            target.objective.onDamage(amount, e);
+            this._objectiveHits.set(hitKey, this.elapsedMs + (target.objective.hitCooldownMs ?? 800));
           }
         }
       } else if (playerAlive && e.damage > 0) {

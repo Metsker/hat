@@ -11,6 +11,9 @@
   const manaPct = $derived(
     gameState.maxMana > 0 ? Math.max(0, Math.min(100, (gameState.mana / gameState.maxMana) * 100)) : 0
   );
+  const towerHpPct = $derived(
+    gameState.towerMaxHp > 0 ? Math.max(0, Math.min(100, (gameState.towerHp / gameState.towerMaxHp) * 100)) : 0
+  );
 </script>
 
 <div class="hud">
@@ -21,6 +24,15 @@
         <div class="mana-fill" style="width:{manaPct}%"></div>
       </div>
       <span class="mana-num">{gameState.mana}/{gameState.maxMana}</span>
+    </div>
+  {/if}
+  {#if gameState.activeTowers > 0}
+    <div class="towers" aria-label="active towers">
+      <span class="tower-icon">◉</span>
+      <div class="tower-bar">
+        <div class="tower-fill" style="width:{towerHpPct}%"></div>
+      </div>
+      <span class="tower-num">{gameState.activeTowers} tower{gameState.activeTowers === 1 ? '' : 's'} · {gameState.reservedInk} ink</span>
     </div>
   {/if}
   <div class="vitals">
@@ -75,7 +87,8 @@
   .kills {
     color: #ffb74d;
   }
-  .mana {
+  .mana,
+  .towers {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -89,7 +102,8 @@
     color: #ffd24a;
     text-shadow: 0 0 7px #ffd24a88;
   }
-  .mana-bar {
+  .mana-bar,
+  .tower-bar {
     width: 132px;
     height: 9px;
     border-radius: 5px;
@@ -97,16 +111,27 @@
     overflow: hidden;
     box-shadow: inset 0 0 0 1px #00000033;
   }
-  .mana-fill {
+  .mana-fill,
+  .tower-fill {
     height: 100%;
     border-radius: 5px;
     background: linear-gradient(90deg, #ffb74d, #ffd24a);
     box-shadow: 0 0 8px #ffd24a99;
     transition: width 0.12s ease-out;
   }
-  .mana-num {
+  .tower-fill {
+    background: linear-gradient(90deg, #83b7ff, #a970ff);
+    box-shadow: 0 0 8px #a970ff99;
+  }
+  .mana-num,
+  .tower-num {
     color: #f0eaff;
     font-variant-numeric: tabular-nums;
     font-size: 12px;
+  }
+  .tower-icon {
+    font-size: 15px;
+    color: #a970ff;
+    text-shadow: 0 0 7px #a970ff88;
   }
 </style>

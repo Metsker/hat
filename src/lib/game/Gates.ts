@@ -1,8 +1,9 @@
 import { Container, Graphics } from 'pixi.js';
 import { bakeLightTexture, LayeredLight } from './light.js';
+import { CELESTIAL_ELEMENTS, ELEMENT_COLORS } from './elements.js';
 import type { Application, Texture } from 'pixi.js';
 import type { World } from './World.js';
-import type { Point } from '../draw/index.js';
+import type { Element, Point } from '../draw/index.js';
 
 /**
  * The wave gates for the "waves" gamemode: glowing portals that drop at random
@@ -21,7 +22,6 @@ import type { Point } from '../draw/index.js';
  * jittered, walkable spawn points around the gates (round-robin) on request.
  */
 
-const PORTAL_COLOR = 0x5a8fd0; // the waves accent blue
 const BASE_COLOR = 0x14111f; // the dark portal mouth behind the glow
 const MIN_PLAYER_DIST_TILES = 6; // never drop a gate on top of the witch
 const MIN_GATE_SEP_TILES = 5; // keep gates spread apart
@@ -36,6 +36,8 @@ interface Gate {
   disc: Graphics;
   light: LayeredLight;
   pointer: Container; // screen-space edge arrow toward this gate
+  element: Element;
+  color: number;
   phase: number; // pulse phase offset (ms) so gates throb out of sync
 }
 
@@ -47,6 +49,10 @@ interface GateAvoidPoint {
 
 interface GateArmOptions {
   avoid?: GateAvoidPoint[];
+}
+
+export interface GateSpawn extends Point {
+  element: Element;
 }
 
 export class Gates {
@@ -91,11 +97,15 @@ export class Gates {
     const tm = this.world.tilemap;
     if (!tm) return;
     const placed: { cx: number; cy: number }[] = [];
+    // Rotate the celestial cycle by a random offset per batch so a lone gate is
+    // not always sun, while a batch of several still fans across distinct types.
+    const elementOffset = Math.floor(Math.random() * CELESTIAL_ELEMENTS.length);
     for (let i = 0; i < count; i += 1) {
       const spot = this.pickSpot(placed, avoid);
       if (!spot) continue; // nowhere valid left; just open fewer gates
       placed.push(spot);
-      this.gates.push(this.makeGate(spot.cx, spot.cy, tm.tilePx));
+      const element = CELESTIAL_ELEMENTS[(i + elementOffset) % CELESTIAL_ELEMENTS.length] ?? 'sun';
+      this.gates.push(this.makeGate(spot.cx, spot.cy, tm.tilePx, element));
     }
     this.cursor = 0;
   }
@@ -129,8 +139,9 @@ export class Gates {
     return null;
   }
 
-  private makeGate(cx: number, cy: number, t: number): Gate {
+  private makeGate(cx: number, cy: number, t: number, element: Element): Gate {
     const ringR = t * 0.7;
+    const color = ELEMENT_COLORS[element];
 
     const container = new Container();
     container.position.set(cx, cy);
@@ -141,14 +152,14 @@ export class Gates {
     const disc = new Graphics();
     disc.circle(0, 0, ringR * 0.92).fill({ color: 0xffffff });
     disc.blendMode = 'add';
-    disc.tint = PORTAL_COLOR;
+    disc.tint = color;
 
     const ring = new Graphics();
     ring.circle(0, 0, ringR).stroke({ width: Math.max(4, t * 0.07), color: 0xffffff });
-    ring.tint = PORTAL_COLOR;
+    ring.tint = color;
 
     const light = new LayeredLight(this.lightTexture, {
-      color: PORTAL_COLOR,
+      color,
       radius: t * 1.7,
       intensity: 0.9,
       flicker: 0.12
@@ -158,23 +169,23 @@ export class Gates {
     container.addChild(light.container, base, disc, ring);
     this.worldLayer.addChild(container);
 
-    const pointer = this.makePointer();
+    const pointer = this.makePointer(color);
     this.pointerLayer.addChild(pointer);
 
-    return { cx, cy, container, ring, disc, light, pointer, phase: ((cx * 13 + cy * 17) | 0) % 1000 };
+    return { cx, cy, container, ring, disc, light, pointer, element, color, phase: ((cx * 13 + cy * 17) | 0) % 1000 };
   }
 
   /** A glowing chevron pointing along +x; rotated each frame toward its gate. */
-  private makePointer(): Container {
+  private makePointer(color: number): Container {
     const c = new Container();
     const glow = new Graphics();
     glow.poly([40, 0, -18, -26, -18, 26]).fill({ color: 0xffffff });
     glow.blendMode = 'add';
-    glow.tint = PORTAL_COLOR;
+    glow.tint = color;
     glow.alpha = 0.45;
     const head = new Graphics();
     head.poly([32, 0, -12, -19, -12, 19]).fill({ color: 0xffffff });
-    head.tint = PORTAL_COLOR;
+    head.tint = color;
     const core = new Graphics();
     core.poly([22, 0, -4, -9, -4, 9]).fill({ color: 0xeaf2ff }); // bright tip so it reads on dark floor
     c.addChild(glow, head, core);
@@ -183,11 +194,12 @@ export class Gates {
   }
 
   /** A jittered, walkable spawn point around the next gate (round-robin). */
-  nextSpawn(): Point | null {
+  nextSpawn(): GateSpawn | null {
     if (this.gates.length === 0) return null;
     const g = this.gates[this.cursor % this.gates.length];
     this.cursor += 1;
-    return this.jitter(g);
+    const p = this.jitter(g);
+    return { ...p, element: g.element };
   }
 
   /** Spread spawns around a gate so a beat of arrivals doesn't fully stack. */

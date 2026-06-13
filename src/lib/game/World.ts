@@ -225,10 +225,10 @@ export class World {
    */
   moveCircle(x: number, y: number, dx: number, dy: number, radius: number, options: MoveCircleOptions = {}): Point {
     const tm = this.tilemap;
-    if (!tm) return { x: x + dx, y: y + dy };
-    if (!tm.isSolidCircle(x + dx, y + dy, radius, options)) return { x: x + dx, y: y + dy };
-    if (!tm.isSolidCircle(x + dx, y, radius, options)) return { x: x + dx, y };
-    if (!tm.isSolidCircle(x, y + dy, radius, options)) return { x, y: y + dy };
+    const blocked = (nx: number, ny: number) => tm?.isSolidCircle(nx, ny, radius, options) ?? false;
+    if (!blocked(x + dx, y + dy)) return { x: x + dx, y: y + dy };
+    if (!blocked(x + dx, y)) return { x: x + dx, y };
+    if (!blocked(x, y + dy)) return { x, y: y + dy };
     return { x, y };
   }
 

@@ -31,11 +31,13 @@ import type {
 const CLEAN_NEATNESS = 1;
 const CLEAN_INSTABILITY = 0.22;
 
-/** One inner shape, tagged by what it matched. */
-type ClassifiedShape =
-  | { kind: "sigil"; stroke: Trace; match: ShapeMatch<SigilEntry> }
-  | { kind: "sign"; stroke: Trace; match: ShapeMatch<SignEntry> }
-  | { kind: "unknown"; stroke: Trace };
+/** One inner shape with contextual matches; ambiguous sign/sigil shapes resolve by placement. */
+interface ShapeCandidate {
+  stroke: Trace;
+  sigil: ShapeMatch<SigilEntry> | null;
+  sign: ShapeMatch<SignEntry> | null;
+  center: Point;
+}
 
 function noRingGlyph(): GlyphAST {
   return {
@@ -127,26 +129,34 @@ export function classifyPattern({ traces = [], anchor = { x: 0, y: 0 }, spacing,
     };
   }
 
-  // Classify each inner shape: a sigil (element), a sign (modifier), or unknown.
-  const classified: ClassifiedShape[] = comp.inner.map((stroke) => {
-    const sigil = matchShape(stroke, dictionary.sigils ?? []);
-    if (sigil) {
-      return { kind: "sigil", stroke, match: sigil };
-    }
-    const sign = matchShape(stroke, dictionary.signs ?? []);
-    if (sign) {
-      return { kind: "sign", stroke, match: sign };
-    }
-    return { kind: "unknown", stroke };
-  });
+  // Match every inner shape against both vocabularies. The primary sigil is the
+  // sigil-shaped mark closest to the wrap centre; remaining ambiguous shapes may
+  // be signs. This preserves compact sigils that share geometry with a modifier
+  // while still reading the central mark as the element source.
+  const candidates: ShapeCandidate[] = comp.inner.map((stroke) => ({
+    stroke,
+    sigil: matchShape(stroke, dictionary.sigils ?? []),
+    sign: matchShape(stroke, dictionary.signs ?? []),
+    center: centerOf(stroke, anchor, px)
+  }));
 
-  const sigilHits = classified.filter((x): x is Extract<ClassifiedShape, { kind: "sigil" }> => x.kind === "sigil");
-  const signHits = classified.filter((x): x is Extract<ClassifiedShape, { kind: "sign" }> => x.kind === "sign");
-  const unknowns = classified
-    .filter((x) => x.kind === "unknown")
+  const ringCenter = ring.center ?? { x: anchor.x, y: anchor.y };
+  const byCentrality = (a: ShapeCandidate, b: ShapeCandidate) => {
+    const da = Math.hypot(a.center.x - ringCenter.x, a.center.y - ringCenter.y);
+    const db = Math.hypot(b.center.x - ringCenter.x, b.center.y - ringCenter.y);
+    return da - db;
+  };
+  const pureSigilCandidates = candidates.filter((x) => x.sigil !== null && x.sign === null).sort(byCentrality);
+  const ambiguousSigilCandidates = candidates.filter((x) => x.sigil !== null && x.sign !== null).sort(byCentrality);
+
+  const primaryCandidate = pureSigilCandidates[0] ?? ambiguousSigilCandidates[0] ?? null;
+  const signHits = candidates.filter((x) => x !== primaryCandidate && x.sign !== null);
+  const extraSigils = pureSigilCandidates.filter((x) => x !== primaryCandidate);
+  const unknowns = candidates
+    .filter((x) => x !== primaryCandidate && x.sigil === null && x.sign === null)
     .map((_, i) => ({ candidateId: `u${i}`, radiusNorm: 0.5 }));
 
-  if (!sigilHits.length) {
+  if (!primaryCandidate?.sigil) {
     return {
       type: "GlyphAST",
       ring,
@@ -159,25 +169,24 @@ export function classifyPattern({ traces = [], anchor = { x: 0, y: 0 }, spacing,
     };
   }
 
-  const [primaryHit, ...extraSigils] = sigilHits;
-  const primary = primaryHit.match.entry;
+  const primary = primaryCandidate.sigil.entry;
   const primarySigil: GlyphAST["primarySigil"] = {
     id: primary.id,
     kind: "sigil",
     element: primary.element,
-    confidence: primaryHit.match.confidence,
+    confidence: primaryCandidate.sigil.confidence,
     neatness: CLEAN_NEATNESS,
-    sizeNorm: sizeNormOf(primaryHit.stroke, referenceUnits),
-    center: centerOf(primaryHit.stroke, anchor, px),
+    sizeNorm: sizeNormOf(primaryCandidate.stroke, referenceUnits),
+    center: primaryCandidate.center,
     semantic: primary.semantic ?? {}
   };
 
   // A second confident sigil inside the wrap trips the compiler's rejection.
   const unsupportedMultipleSigils = extraSigils.map((h) => ({
-    id: h.match.entry.id,
+    id: h.sigil?.entry.id ?? "unknown",
     kind: "sigil" as const,
-    element: h.match.entry.element,
-    confidence: h.match.confidence
+    element: h.sigil?.entry.element,
+    confidence: h.sigil?.confidence ?? 0
   }));
 
   // Signs carry a manifestation and stat deltas; a direction sign also fixes the
@@ -185,13 +194,14 @@ export function classifyPattern({ traces = [], anchor = { x: 0, y: 0 }, spacing,
   // isn't rotation-invariant, so each of the 8 chevrons/brackets is one direction),
   // so the angle rides along on the matched dictionary entry.
   const signs: GlyphSign[] = signHits.map((h) => {
-    const entry = h.match.entry;
+    const entry = h.sign?.entry;
+    if (!entry) throw new Error("sign hit without a sign match");
     const size = sizeNormOf(h.stroke, referenceUnits);
     return {
       id: entry.id,
       kind: "sign",
       semantic: entry.semantic ?? {},
-      confidence: h.match.confidence,
+      confidence: h.sign?.confidence ?? 0,
       neatness: CLEAN_NEATNESS,
       sizeNorm: size,
       lengthNorm: size,

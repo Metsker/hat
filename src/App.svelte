@@ -32,6 +32,7 @@
     world: World;
     enemies: Enemies;
     brush: Brush;
+    spells: SpellSystem;
     mode: ModeController;
   }
 
@@ -69,6 +70,7 @@
     if (!game || !game.world.tilemap) return; // tilemap is set at boot, before game exists
     game.enemies.reset();
     game.brush.clearAll();
+    game.spells.clearTowers();
     game.world.player.reset();
     const spawn = game.world.tilemap.spawnWorld();
     game.world.worldX = spawn.x;
@@ -114,7 +116,10 @@
         world: _world,
         onSpell: (s) => (lastSpell = s),
         castHandler: (unit) => spells.handleCast(unit),
+        eraseTowerAt: (x, y, radius) => spells.eraseTowerAt(x, y, radius),
       });
+      _spells.onTowerStatsChanged = () => _brush?.publishMana();
+      _spells.onTowerRemoved = (castId) => _brush?.fadeOutCast(castId);
       _world.player.onHpChange = (hp, maxHp) => gameState.setHp(hp, maxHp);
       gameState.setHp(_world.player.hp, _world.player.maxHp);
 
@@ -129,7 +134,7 @@
         dictionary: dict,
       });
 
-      game = { world: _world, enemies: _enemies, brush: _brush, mode: _mode };
+      game = { world: _world, enemies: _enemies, brush: _brush, spells: _spells, mode: _mode };
       app = _app;
       if (isDev) {
         // One handle for the whole game, for console + Playwright debugging.

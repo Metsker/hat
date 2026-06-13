@@ -1,4 +1,6 @@
 import { Application, Container, Graphics, Sprite, Texture, Ticker } from 'pixi.js';
+import { makeBeam } from './beam.js';
+import type { BeamHandle } from './beam.js';
 import type { BLEND_MODES } from 'pixi.js';
 
 /** A live effect: ticked once per frame, returns false when finished. */
@@ -10,8 +12,6 @@ export interface FxEffect {
 interface FxTextures {
   glow: Texture;
   core: Texture;
-  ring: Texture;
-  beam: Texture;
 }
 
 /** An expanding, fading blast. */
@@ -23,12 +23,19 @@ interface BurstOpts {
   durationMs?: number;
 }
 
-/** A one-shot activation/shockwave ring. */
+/** A one-shot activation/shockwave glow pulse. */
 interface PulseRingOpts {
   x: number;
   y: number;
   radius: number;
   color?: number;
+  durationMs?: number;
+}
+
+/** A one-shot glow that follows a closed polygon/path. */
+interface PulseShapeOpts {
+  points: { x: number; y: number }[];
+  color: number;
   durationMs?: number;
 }
 
@@ -62,33 +69,31 @@ interface BeamOpts {
 
 /**
  * Pooled visual-effects layer. One ticker drives every live effect; sprites are
- * drawn from a pool and recycled, and all effect art is baked once into three
- * shared white textures (tinted per use):
+ * drawn from a pool and recycled. Most effect art is baked once into shared white
+ * textures (tinted per use):
  *
  *   glow - a soft radial falloff disc (halos, trails, blasts)
  *   core - a hot, near-solid disc (projectile cores, flash centres)
- *   ring - a stroked circle (cast pulses, shockwaves)
  *
- * Per frame an effect only moves/scales/fades sprites - no Graphics geometry is
- * re-recorded - so dozens of simultaneous effects stay on the GPU fast path and
- * batch into a handful of draw calls.
+ * Large circular pulses use the soft glow texture only - no stroked rings - so
+ * spell ticks do not flash harsh outlines over the whole room.
  *
  * Extensible: `spawn(effect)` accepts any object with `update(dtMS) -> boolean`
  * (false = finished). The built-in helpers (burst, pulseRing, projectile) are
- * just prefab effects composed of pooled sprites; new effect types follow the
- * same shape and reuse the pool via `sprite()`/`release()`.
+ * prefab effects composed of pooled sprites; new effect types follow the same
+ * shape and reuse the pool via `sprite()`/`release()`.
  */
 
 const TEX_RADIUS = 32; // px radius the white textures are baked at
 const GLOW_STEPS = 5; // alpha rings in the soft falloff
-const BEAM_TEX_W = 64; // px; baked beam bar, stretched to any length
-const BEAM_TEX_H = 16;
 
 export class FxLayer {
   app: Application;
   container: Container;
   effects: FxEffect[];
   private _pool: Map<number, Sprite[]>; // textureUid -> Sprite[]
+  private _beamPool: BeamHandle[]; // recycled solar-lance meshes
+  private _beamSeed: number; // per-beam phase counter (varies overlapping shots)
   private _textures: FxTextures | null;
   private _tick: ((ticker: Ticker) => void) | null;
 
@@ -103,6 +108,8 @@ export class FxLayer {
 
     this.effects = [];
     this._pool = new Map();
+    this._beamPool = [];
+    this._beamSeed = 0;
     this._textures = null;
     this._tick = null;
   }
@@ -121,26 +128,12 @@ export class FxLayer {
     coreG.circle(r, r, r).fill({ color: 0xffffff, alpha: 0.35 });
     coreG.circle(r, r, r * 0.72).fill({ color: 0xffffff, alpha: 1 });
 
-    const ringG = new Graphics();
-    ringG.circle(r, r, r * 0.88).stroke({ width: r * 0.12, color: 0xffffff, alpha: 1 });
-
-    // A horizontal bar with soft long edges - stretched/rotated for beams.
-    const beamG = new Graphics();
-    beamG.roundRect(0, 0, BEAM_TEX_W, BEAM_TEX_H, BEAM_TEX_H / 2).fill({ color: 0xffffff, alpha: 0.25 });
-    beamG
-      .roundRect(0, BEAM_TEX_H * 0.3, BEAM_TEX_W, BEAM_TEX_H * 0.4, BEAM_TEX_H * 0.2)
-      .fill({ color: 0xffffff, alpha: 0.95 });
-
     this._textures = {
       glow: this.app.renderer.generateTexture({ target: glowG, antialias: true }),
-      core: this.app.renderer.generateTexture({ target: coreG, antialias: true }),
-      ring: this.app.renderer.generateTexture({ target: ringG, antialias: true }),
-      beam: this.app.renderer.generateTexture({ target: beamG, antialias: true })
+      core: this.app.renderer.generateTexture({ target: coreG, antialias: true })
     };
     glowG.destroy();
     coreG.destroy();
-    ringG.destroy();
-    beamG.destroy();
     return this._textures;
   }
 
@@ -206,14 +199,12 @@ export class FxLayer {
 
   // --- prefab effects ------------------------------------------------------
 
-  /** An expanding, fading blast: tinted glow + white core + shock ring. */
+  /** An expanding, fading blast: tinted glow + white core, no stroked ring. */
   burst({ x, y, color, radius, durationMs = 260 }: BurstOpts): FxEffect {
     const glow = this.sprite(this.textures.glow, { tint: color });
     const core = this.sprite(this.textures.core, {});
-    const ring = this.sprite(this.textures.ring, {});
     glow.position.set(x, y);
     core.position.set(x, y);
-    ring.position.set(x, y);
     let elapsed = 0;
     return this.spawn({
       update: (dt) => {
@@ -224,12 +215,9 @@ export class FxLayer {
         glow.alpha = 0.85 * (1 - k);
         core.scale.set(this.scaleFor(r * 0.55));
         core.alpha = 0.7 * (1 - k);
-        ring.scale.set(this.scaleFor(r * 1.15));
-        ring.alpha = 1 - k;
         if (k >= 1) {
           this.release(glow);
           this.release(core);
-          this.release(ring);
           return false;
         }
         return true;
@@ -237,11 +225,9 @@ export class FxLayer {
     });
   }
 
-  /** A one-shot activation ring (the wrap-sealed pulse). */
+  /** A one-shot activation pulse: expanding glow only, no stroked ring. */
   pulseRing({ x, y, radius, color = 0xffb74d, durationMs = 480 }: PulseRingOpts): FxEffect {
-    const ring = this.sprite(this.textures.ring, { tint: 0xffe2ad });
     const glow = this.sprite(this.textures.glow, { tint: color });
-    ring.position.set(x, y);
     glow.position.set(x, y);
     let elapsed = 0;
     return this.spawn({
@@ -249,13 +235,53 @@ export class FxLayer {
         elapsed += dt;
         const k = Math.min(1, elapsed / durationMs);
         const r = radius * (1 + k * 0.7);
-        ring.scale.set(this.scaleFor(r));
-        ring.alpha = 1 - k;
         glow.scale.set(this.scaleFor(r));
         glow.alpha = 0.5 * (1 - k);
         if (k >= 1) {
-          this.release(ring);
           this.release(glow);
+          return false;
+        }
+        return true;
+      }
+    });
+  }
+
+  /** A one-shot activation pulse that mirrors a wrap path with filled SVG/Graphics glow. */
+  pulseShape({ points, color, durationMs = 480 }: PulseShapeOpts): FxEffect {
+    if (points.length < 2) {
+      const p = points[0] ?? { x: 0, y: 0 };
+      return this.pulseRing({ x: p.x, y: p.y, radius: 32, color, durationMs });
+    }
+    let cx = 0;
+    let cy = 0;
+    for (const p of points) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= points.length;
+    cy /= points.length;
+
+    const g = new Graphics();
+    const local = points.flatMap((p) => [p.x - cx, p.y - cy]);
+    if (points.length >= 3) {
+      g.poly(local, true).fill({ color: 0xffffff, alpha: 0.34 });
+    } else {
+      g.moveTo(local[0], local[1]).lineTo(local[2], local[3]).stroke({ width: 36, color: 0xffffff, alpha: 0.3, cap: 'round' });
+    }
+    g.position.set(cx, cy);
+    g.tint = color;
+    g.blendMode = 'add';
+    this.container.addChild(g);
+
+    let elapsed = 0;
+    return this.spawn({
+      update: (dt) => {
+        elapsed += dt;
+        const k = Math.min(1, elapsed / durationMs);
+        g.scale.set(1 + k * 0.18);
+        g.alpha = 0.55 * (1 - k);
+        if (k >= 1) {
+          g.destroy();
           return false;
         }
         return true;
@@ -342,29 +368,41 @@ export class FxLayer {
     });
   }
 
-  /** An instant flash beam from (x, y) along `angle`, fading out in place. */
+  /**
+   * A solar-lance beam from (x, y) along `angle`: a white-hot core inside a
+   * tinted bloom that tapers to a point, with energy streaming outward and a
+   * shock front that lances to the tip as it ignites, then fades in place.
+   * Drawn by a pooled custom-shader mesh (see beam.ts); `width` is the full
+   * bloom width, matching the lane the shot actually damages.
+   */
   beam({ x, y, angle, length, width = 18, color, durationMs = 240 }: BeamOpts): FxEffect {
-    const bar = this.sprite(this.textures.beam, { tint: color });
-    const core = this.sprite(this.textures.beam, {});
-    for (const s of [bar, core]) {
-      s.anchor.set(0, 0.5);
-      s.position.set(x, y);
-      s.rotation = angle;
-    }
-    bar.scale.set(length / BEAM_TEX_W, width / BEAM_TEX_H);
-    core.scale.set(length / BEAM_TEX_W, (width * 0.45) / BEAM_TEX_H);
+    const handle = this._beamPool.pop() ?? makeBeam();
+    const { mesh, uniforms } = handle;
+    mesh.position.set(x, y);
+    mesh.rotation = angle;
+    mesh.scale.set(length, width);
+    mesh.visible = true;
+    this.container.addChild(mesh);
+
+    this._beamSeed += 1;
+    uniforms.uSeed = (this._beamSeed % 256) / 256;
+    uniforms.uTime = (this._beamSeed % 97) * 0.137; // vary the flow phase per shot
+    uniforms.uProgress = 0;
+    uniforms.uBeamColor[0] = ((color >> 16) & 0xff) / 255;
+    uniforms.uBeamColor[1] = ((color >> 8) & 0xff) / 255;
+    uniforms.uBeamColor[2] = (color & 0xff) / 255;
+
     let elapsed = 0;
     return this.spawn({
       update: (dt) => {
         elapsed += dt;
         const k = Math.min(1, elapsed / durationMs);
-        bar.alpha = 0.85 * (1 - k);
-        core.alpha = 1 - k;
+        uniforms.uTime += dt / 1000;
+        uniforms.uProgress = k;
         if (k >= 1) {
-          bar.anchor.set(0.5); // restore pool defaults
-          core.anchor.set(0.5);
-          this.release(bar);
-          this.release(core);
+          mesh.visible = false;
+          this.container.removeChild(mesh);
+          this._beamPool.push(handle);
           return false;
         }
         return true;
@@ -379,6 +417,8 @@ export class FxLayer {
       this._tick = null;
     }
     this.effects = [];
+    for (const beam of this._beamPool) beam.destroy();
+    this._beamPool = [];
     this.container.destroy({ children: true });
     if (this._textures) {
       for (const tex of Object.values(this._textures)) tex.destroy(true);

@@ -1,6 +1,7 @@
 import { AnimatedSprite } from 'pixi.js';
+import { ELEMENT_COLORS } from './elements.js';
 import type { EnemyAnims, EnemyKind, EnemyType } from './types.js';
-import type { Point } from '../draw/index.js';
+import type { Element, Point } from '../draw/index.js';
 
 /**
  * Per-kind tuning. Frames are 32x32 with the body in the middle; `radius` is
@@ -48,6 +49,8 @@ export class Enemy {
   dying: boolean;
   dead: boolean;
   immortal: boolean;
+  blessing: Element | null;
+  baseTint: number;
   slowUntil: number;
   slowFactor: number;
   private _hurtMs: number;
@@ -59,7 +62,7 @@ export class Enemy {
    * @param x     world spawn
    * @param y     world spawn
    */
-  constructor(kind: EnemyKind, anims: EnemyAnims, x: number, y: number) {
+  constructor(kind: EnemyKind, anims: EnemyAnims, x: number, y: number, blessing: Element | null = null) {
     const t = ENEMY_TYPES[kind];
     this.id = nextId++;
     this.kind = kind;
@@ -78,6 +81,8 @@ export class Enemy {
     this.dying = false;
     this.dead = false; // fully gone, safe to remove
     this.immortal = false; // practice dummy: flinches but never falls (playground)
+    this.blessing = blessing;
+    this.baseTint = blessing ? ELEMENT_COLORS[blessing] : ENEMY_TINT;
     this.slowUntil = 0; // ms timestamp (game clock) while a slow zone holds it
     this.slowFactor = 1;
     this._hurtMs = 0;
@@ -86,7 +91,7 @@ export class Enemy {
     this.sprite.anchor.set(0.5, 0.72); // origin near the feet
     this.sprite.scale.set(t.scale);
     this.sprite.animationSpeed = t.moveFps / 60;
-    this.sprite.tint = ENEMY_TINT; // sit in the gloom until lit (see ENEMY_TINT)
+    this.sprite.tint = this.baseTint; // blessing-tinted so spawn-gate alignment is visible
     this.sprite.play();
     this.sprite.position.set(x, y);
   }
@@ -119,7 +124,7 @@ export class Enemy {
     this.sprite.textures = this.anims.death;
     this.sprite.loop = false;
     this.sprite.animationSpeed = t.deathFps / 60;
-    this.sprite.tint = ENEMY_TINT; // clear the hurt-flash back to the gloom tint
+    this.sprite.tint = this.baseTint; // clear the hurt-flash back to the blessing tint
     this.sprite.onComplete = () => {
       this.dead = true;
     };
@@ -153,7 +158,7 @@ export class Enemy {
     if (this.vx) this.sprite.scale.x = Math.abs(this.sprite.scale.x) * (this.vx < 0 ? -1 : 1);
     if (this._hurtMs > 0) {
       this._hurtMs -= dtMS;
-      if (this._hurtMs <= 0) this.sprite.tint = ENEMY_TINT; // flash over -> back to gloom
+      if (this._hurtMs <= 0) this.sprite.tint = this.baseTint; // flash over -> back to blessing tint
     }
   }
 

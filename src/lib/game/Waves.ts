@@ -2,6 +2,7 @@ import { Application, Ticker } from 'pixi.js';
 import { gameState } from './gameState.svelte.js';
 import { Gates } from './Gates.js';
 import { ManaPickups } from './ManaPickups.js';
+import { randomElement } from './elements.js';
 import type { World } from './World.js';
 import type { Enemies } from './Enemies.js';
 import type { Brush } from './Brush.js';
@@ -146,11 +147,10 @@ export class Waves {
     for (let i = 0; i < this.gates.activeCount; i += 1) {
       const kind = this.queue.shift();
       if (kind === undefined) break; // roster drained mid-beat
-      const p =
-        this.gates.nextSpawn() ??
-        this.enemies.spawnPoint() ??
-        { x: this.world.worldX, y: this.world.worldY }; // last-ditch: only if every gate is off-floor
-      this.enemies.spawn(kind, p.x, p.y);
+      const p = this.gates.nextSpawn();
+      const fallback = this.enemies.spawnPoint() ?? { x: this.world.worldX, y: this.world.worldY };
+      const spawn = p ?? { ...fallback, element: randomElement() }; // last-ditch: only if every gate is off-floor
+      this.enemies.spawn(kind, spawn.x, spawn.y, spawn.element);
     }
     this.streamMs = STREAM_INTERVAL_MS;
   }

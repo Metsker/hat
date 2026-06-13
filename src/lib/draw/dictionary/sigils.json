@@ -1,67 +1,41 @@
 [
   {
-    "id": "fire",
-    "displayName": "Fire",
-    "element": "fire",
-    "nodePattern": [[0, 2], [1, 0], [2, 2], [0, 2]],
+    "id": "sun",
+    "displayName": "Sun",
+    "nodePattern": [[0, 1], [1, 0], [2, 1], [1, 2], [0, 1]],
     "semantic": {
       "force": 0.12,
-      "focus": 0.04,
+      "focus": 0.1,
       "spread": 0.08,
-      "range": 0.02,
-      "lifetimeBias": -0.03
-    }
-  },
-  {
-    "id": "water",
-    "displayName": "Water",
-    "element": "water",
-    "nodePattern": [[0, 0], [1, 2], [2, 0], [0, 0]],
-    "semantic": {
-      "force": 0.02,
-      "focus": -0.04,
-      "spread": 0.12,
-      "range": 0.04,
-      "lifetimeBias": 0.08
-    }
-  },
-  {
-    "id": "wind",
-    "displayName": "Wind",
-    "element": "wind",
-    "nodePattern": [[0, 0], [2, 1], [0, 2], [0, 0]],
-    "semantic": {
-      "force": 0.08,
-      "focus": 0.08,
-      "spread": 0.02,
-      "range": 0.14,
+      "range": 0.05,
       "lifetimeBias": -0.02
-    }
+    },
+    "element": "sun"
   },
   {
-    "id": "earth",
-    "displayName": "Earth",
-    "element": "earth",
-    "nodePattern": [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+    "id": "moon",
+    "displayName": "Moon",
+    "nodePattern": [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]],
+    "semantic": {
+      "force": 0.04,
+      "focus": -0.02,
+      "spread": 0.14,
+      "range": 0.08,
+      "lifetimeBias": 0.1
+    },
+    "element": "moon"
+  },
+  {
+    "id": "void",
+    "displayName": "Void",
+    "nodePattern": [[0, 0], [0, 1], [1, 0], [1, 1], [0, 0]],
     "semantic": {
       "force": 0.1,
-      "focus": 0.1,
-      "spread": -0.06,
-      "range": -0.02,
-      "lifetimeBias": 0.12
-    }
-  },
-  {
-    "id": "light",
-    "displayName": "Light",
-    "element": "light",
-    "nodePattern": [[1, 0], [2, 1], [1, 2], [0, 1], [1, 0]],
-    "semantic": {
-      "force": 0.02,
       "focus": 0.16,
-      "spread": 0.04,
-      "range": 0.16,
-      "lifetimeBias": 0.02
-    }
+      "spread": -0.04,
+      "range": 0.12,
+      "lifetimeBias": 0.04
+    },
+    "element": "void"
   }
 ]

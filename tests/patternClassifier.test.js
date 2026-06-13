@@ -36,35 +36,35 @@ function compile(traces) {
 }
 
 test("a sigil wrapped by a closed shape casts that element", () => {
-  const fire = place(sigil("fire").nodePattern, 2, 2); // small, inside the wrap
-  const { glyphAST, ir } = compile([fire, wrap(8)]);
-  assert.equal(glyphAST.primarySigil.element, "fire");
+  const sun = place(sigil("sun").nodePattern, 2, 2); // small, inside the wrap
+  const { glyphAST, ir } = compile([sun, wrap(8)]);
+  assert.equal(glyphAST.primarySigil.element, "sun");
   assert.equal(ir.active, true);
-  assert.equal(ir.element, "fire");
+  assert.equal(ir.element, "sun");
 });
 
 test("a lone sigil with no wrap does not cast (wrap required)", () => {
-  const { glyphAST, ir } = compile([place(sigil("fire").nodePattern, 2, 2)]);
+  const { glyphAST, ir } = compile([place(sigil("sun").nodePattern, 2, 2)]);
   assert.equal(glyphAST.ring.found, false);
   assert.equal(ir.active, false);
 });
 
 test("the wrap can be any shape and is not read as a sigil", () => {
-  // The wrap loop is literally an Earth (square) shape, but as the encloser it is
-  // the ring, not a second sigil - the inner triangle is the only sigil.
-  const fire = place(sigil("fire").nodePattern, 3, 3);
-  const { glyphAST, ir } = compile([fire, wrap(8)]);
-  assert.equal(glyphAST.primarySigil.id, "fire");
+  // The wrap loop may resemble a dictionary shape, but as the encloser it is
+  // the ring, not a second sigil - the inner sun mark is the only sigil.
+  const sun = place(sigil("sun").nodePattern, 3, 3);
+  const { glyphAST, ir } = compile([sun, wrap(8)]);
+  assert.equal(glyphAST.primarySigil.id, "sun");
   assert.deepEqual(glyphAST.unsupportedMultipleSigils, []);
-  assert.equal(ir.element, "fire");
+  assert.equal(ir.element, "sun");
 });
 
 test("a direction sign inside the wrap aims the spell", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
   const east = place(sign("aim-e").nodePattern, 5, 5); // separate area
-  const { glyphAST, ir } = compile([fire, east, wrap(8)]);
+  const { glyphAST, ir } = compile([sun, east, wrap(8)]);
   assert.equal(ir.active, true);
-  assert.equal(ir.element, "fire");
+  assert.equal(ir.element, "sun");
   assert.equal(glyphAST.signs.length, 1);
   assert.equal(ir.primaryManifestation, "projectile");
   assert.ok(ir.directionCoherence > 0); // a direction sign aims the spell
@@ -85,9 +85,9 @@ test("each of the 8 direction signs aims the spell that way", () => {
     ["aim-sw", -1, +1]
   ];
   for (const [id, sx, sy] of cases) {
-    const fire = place(sigil("fire").nodePattern, 1, 1);
+    const sun = place(sigil("sun").nodePattern, 1, 1);
     const arrow = place(sign(id).nodePattern, 5, 5);
-    const { glyphAST, ir } = compile([fire, arrow, wrap(9)]);
+    const { glyphAST, ir } = compile([sun, arrow, wrap(9)]);
     assert.equal(glyphAST.signs.length, 1, `${id} not recognized as a sign`);
     assert.equal(glyphAST.signs[0].id, id, `${id} matched ${glyphAST.signs[0].id}`);
     assert.ok(ir.directionCoherence > 0, `${id} produced no direction`);
@@ -100,26 +100,26 @@ test("each of the 8 direction signs aims the spell that way", () => {
 
 test("overlapping shapes inside the wrap are invalid", () => {
   // Triangle with a node sitting on the wrap's boundary (c = 0).
-  const fire = place(sigil("fire").nodePattern, 0, 3);
-  const { glyphAST, ir } = compile([fire, wrap(8)]);
+  const sun = place(sigil("sun").nodePattern, 0, 3);
+  const { glyphAST, ir } = compile([sun, wrap(8)]);
   assert.ok(glyphAST.warnings.includes("shapes-overlap"));
   assert.equal(ir.active, false);
 });
 
 test("two sigils inside one wrap are rejected as multiple sigils", () => {
-  const fireA = place(sigil("fire").nodePattern, 1, 1);
-  const fireB = place(sigil("fire").nodePattern, 4, 4);
-  const { glyphAST, ir } = compile([fireA, fireB, wrap(8)]);
+  const sunA = place(sigil("sun").nodePattern, 1, 1);
+  const sunB = place(sigil("sun").nodePattern, 6, 6);
+  const { glyphAST, ir } = compile([sunA, sunB, wrap(12)]);
   assert.equal(glyphAST.unsupportedMultipleSigils.length, 1);
   assert.equal(ir.status, "Multiple sigils detected");
   assert.equal(ir.active, false);
 });
 
 test("the primary sigil carries its pixel centre (the barrage's emitter)", () => {
-  const fire = place(sigil("fire").nodePattern, 2, 2);
-  const { glyphAST } = compile([fire, wrap(8)]);
+  const sun = place(sigil("sun").nodePattern, 2, 2);
+  const { glyphAST } = compile([sun, wrap(8)]);
   // Centroid of the distinct placed nodes, in pixels (anchor at origin).
-  const distinct = [...new Map(fire.map((n) => [`${n.c},${n.r}`, n])).values()];
+  const distinct = [...new Map(sun.map((n) => [`${n.c},${n.r}`, n])).values()];
   const cx = (distinct.reduce((s, n) => s + n.c, 0) / distinct.length) * SPACING;
   const cy = (distinct.reduce((s, n) => s + n.r, 0) / distinct.length) * SPACING;
   assert.ok(glyphAST.primarySigil.center, "no sigil centre");
@@ -128,43 +128,43 @@ test("the primary sigil carries its pixel centre (the barrage's emitter)", () =>
 });
 
 test("no speed sign leaves the cast interval at its 1s baseline", () => {
-  const fire = place(sigil("fire").nodePattern, 2, 2);
-  const { ir } = compile([fire, wrap(8)]);
+  const sun = place(sigil("sun").nodePattern, 2, 2);
+  const { ir } = compile([sun, wrap(8)]);
   assert.equal(ir.active, true);
   assert.equal(ir.castIntervalScale, 1);
 });
 
 test("a hasten sign halves the cast interval, a slow sign doubles it", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
-  const hasten = compile([fire, place(sign("hasten").nodePattern, 4, 4), wrap(9)]).ir;
-  const slow = compile([fire, place(sign("slow").nodePattern, 4, 4), wrap(9)]).ir;
+  const sun = place(sigil("sun").nodePattern, 1, 1);
+  const hasten = compile([sun, place(sign("hasten").nodePattern, 6, 6), wrap(12)]).ir;
+  const slow = compile([sun, place(sign("slow").nodePattern, 6, 6), wrap(12)]).ir;
   assert.equal(hasten.castIntervalScale, 0.5);
   assert.equal(slow.castIntervalScale, 2);
 });
 
 test("speed signs stack multiplicatively (two hasten = 4x faster)", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
   const a = place(sign("hasten").nodePattern, 1, 5);
   const b = place(sign("hasten").nodePattern, 5, 5);
-  const { glyphAST, ir } = compile([fire, a, b, wrap(12)]);
+  const { glyphAST, ir } = compile([sun, a, b, wrap(12)]);
   assert.equal(glyphAST.signs.length, 2);
   assert.ok(glyphAST.signs.every((s) => s.id === "hasten"));
   assert.equal(ir.castIntervalScale, 0.25);
 });
 
 test("a speed sign does not aim the spell (undirected -> area barrage)", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
-  const { ir } = compile([fire, place(sign("hasten").nodePattern, 4, 4), wrap(9)]);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
+  const { ir } = compile([sun, place(sign("hasten").nodePattern, 6, 6), wrap(12)]);
   assert.equal(ir.castIntervalScale, 0.5);
   assert.equal(ir.directionCoherence, 0); // no aim -> wrap-area detonation
   assert.ok(Math.hypot(ir.direction.x, ir.direction.y) < 1e-6);
 });
 
 test("speed and aim signs combine: hasten keeps the east aim", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
-  const east = place(sign("aim-e").nodePattern, 4, 1);
-  const hasten = place(sign("hasten").nodePattern, 4, 5);
-  const { glyphAST, ir } = compile([fire, east, hasten, wrap(11)]);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
+  const east = place(sign("aim-e").nodePattern, 6, 1);
+  const hasten = place(sign("hasten").nodePattern, 6, 6);
+  const { glyphAST, ir } = compile([sun, east, hasten, wrap(12)]);
   assert.equal(glyphAST.signs.length, 2);
   assert.equal(ir.castIntervalScale, 0.5); // hasten still applies
   assert.ok(ir.direction.x > 0); // east aim survives
@@ -183,11 +183,11 @@ test("every sigil casts when wrapped, and bigger sigil = stronger", () => {
 });
 
 test("sign mods aggregate key-wise into ir.mods (split + pierce + echo)", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
   const split = place(sign("split").nodePattern, 5, 1);
   const pierce = place(sign("pierce").nodePattern, 1, 5);
   const echo = place(sign("echo").nodePattern, 5, 5);
-  const { ir } = compile([fire, split, pierce, echo, wrap(9)]);
+  const { ir } = compile([sun, split, pierce, echo, wrap(9)]);
   assert.equal(ir.active, true);
   assert.equal(ir.mods.split, sign("split").semantic.mods.split);
   assert.equal(ir.mods.pierce, sign("pierce").semantic.mods.pierce);
@@ -195,28 +195,28 @@ test("sign mods aggregate key-wise into ir.mods (split + pierce + echo)", () => 
 });
 
 test("stacked mod signs sum (two splits = double the extra bolts)", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
   const a = place(sign("split").nodePattern, 6, 1);
   const b = place(sign("split").nodePattern, 1, 6);
-  const { ir } = compile([fire, a, b, wrap(10)]);
+  const { ir } = compile([sun, a, b, wrap(10)]);
   assert.equal(ir.active, true);
   assert.equal(ir.mods.split, 2 * sign("split").semantic.mods.split);
 });
 
 test("mod signs are pure modifiers: they do not aim the spell", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
   const seek = place(sign("seek").nodePattern, 5, 5);
-  const { ir } = compile([fire, seek, wrap(9)]);
+  const { ir } = compile([sun, seek, wrap(9)]);
   assert.equal(ir.active, true);
   assert.equal(ir.mods.seek, 1);
   assert.equal(Math.hypot(ir.direction.x, ir.direction.y), 0);
 });
 
 test("origin signs compile as pure origin modifiers", () => {
-  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const sun = place(sigil("sun").nodePattern, 1, 1);
   const originWrap = place(sign("origin-wrap").nodePattern, 5, 1);
   const originPlayer = place(sign("origin-player").nodePattern, 1, 5);
-  const { glyphAST, ir } = compile([fire, originWrap, originPlayer, wrap(10)]);
+  const { glyphAST, ir } = compile([sun, originWrap, originPlayer, wrap(10)]);
   assert.equal(ir.active, true);
   assert.deepEqual(
     glyphAST.signs.map((s) => s.id).sort(),
@@ -228,9 +228,9 @@ test("origin signs compile as pure origin modifiers", () => {
 });
 
 test("wrap-burst compiles as a timing-only whole-ring modifier", () => {
-  const earth = place(sigil("earth").nodePattern, 1, 1);
+  const voidSigil = place(sigil("void").nodePattern, 1, 1);
   const wrapBurst = place(sign("wrap-burst").nodePattern, 5, 1);
-  const { glyphAST, ir } = compile([earth, wrapBurst, wrap(10)]);
+  const { glyphAST, ir } = compile([voidSigil, wrapBurst, wrap(10)]);
   assert.equal(ir.active, true);
   assert.deepEqual(
     glyphAST.signs.map((s) => s.id),

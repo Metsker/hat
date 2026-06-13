@@ -74,11 +74,16 @@ test("all sign shapes are pairwise distinct by at least two edges", () => {
   }
 });
 
-test("no sign is mistaken for a sigil (sigils are matched first)", () => {
-  // classifyPattern tries the sigils dictionary before the signs one, so a sign
-  // shape must never resolve to a sigil - especially the speed signs added here.
+test("only intentionally shared compact signs overlap a sigil shape", () => {
+  // The player-requested compact Void sigil shares Echo's tiny crossing shape.
+  // classifyPattern resolves that ambiguity by placement: the central ambiguous
+  // mark is the sigil, and non-central ambiguous marks can still be signs.
   for (const entry of signs) {
     const asSigil = matchShape(entry.nodePattern.map(([c, r]) => ({ c, r })), sigils);
-    assert.equal(asSigil, null, `${entry.id} was misread as sigil ${asSigil?.entry?.id}`);
+    if (entry.id === "echo") {
+      assert.equal(asSigil?.entry.id, "void");
+    } else {
+      assert.equal(asSigil, null, `${entry.id} was misread as sigil ${asSigil?.entry?.id}`);
+    }
   }
 });

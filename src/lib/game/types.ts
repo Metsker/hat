@@ -71,6 +71,10 @@ export interface CastUnit {
   completesCast: boolean;
   /** Game-time delay before final-cast cleanup runs after the final unit fires. */
   completionDelayMs: number;
+  /** Total visible wrap-progress duration for this sealed cast, in ms. */
+  castDurationMs: number;
+  /** Time between wrap-node beats for this sealed cast, in ms. */
+  castPulseIntervalMs: number;
   /** Whether the element behavior should run for this unit. */
   resolveEffect?: boolean;
   /** Whether to play the wrap-node spark for this unit. */
@@ -83,6 +87,8 @@ export interface CastUnit {
   at: Point;
   /** Undirected blast spot: damage emanates from the selected origin, not the wrap progress node. */
   inside: Point;
+  /** Full wrap geometry for undirected shape-mirrored effects, in world-local px. */
+  wrapPoints: Point[];
   /** Unit aim vector (zero-ish when undirected). */
   aim: Point;
   /** The compiled spell driving this barrage. */
@@ -97,6 +103,8 @@ export interface CastUnit {
   distance: number;
   /** Projectile speed (px per ms). */
   speed: number;
+  /** Ink nodes bound into the resulting tower until it expires or is destroyed. */
+  reservedInk: number;
 }
 
 /** Brush's castHandler seam: every fired unit is routed through this. */

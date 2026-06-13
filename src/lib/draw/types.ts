@@ -41,8 +41,8 @@ export interface SnappedNode extends GridNode {
 
 // --- Dictionary shapes ------------------------------------------------------
 
-/** The five drawable elements; the closed set a sigil may name. */
-export type Element = 'fire' | 'water' | 'wind' | 'earth' | 'light';
+/** The three celestial drawable elements; the closed set a sigil may name. */
+export type Element = 'sun' | 'moon' | 'void';
 
 /** How a sign's drawn orientation becomes the spell's aim. */
 export type DirectionMode = 'none' | 'orientation' | 'inward' | 'position';

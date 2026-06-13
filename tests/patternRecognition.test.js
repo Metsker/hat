@@ -68,7 +68,7 @@ test("recognition is scale-invariant: a 2x and a 3x shape are the same spell", (
   }
 });
 
-test("all five sigil shapes are pairwise distinct by at least two edges", () => {
+test("all three sigil shapes are pairwise distinct by at least two edges", () => {
   const sets = sigils.map((s) => new Set(normalizedEdgeSet(s.nodePattern.map(([c, r]) => ({ c, r })))));
   for (let i = 0; i < sets.length; i++) {
     for (let j = i + 1; j < sets.length; j++) {
@@ -81,11 +81,11 @@ test("all five sigil shapes are pairwise distinct by at least two edges", () => 
 });
 
 test("recognition is order- and direction-invariant (shape only)", () => {
-  const fire = sigil("fire");
-  const forward = normalizedEdgeSet(fire.nodePattern.map(([c, r]) => ({ c, r })));
-  const reversed = [...fire.nodePattern].reverse().map(([c, r]) => ({ c, r }));
+  const sun = sigil("sun");
+  const forward = normalizedEdgeSet(sun.nodePattern.map(([c, r]) => ({ c, r })));
+  const reversed = [...sun.nodePattern].reverse().map(([c, r]) => ({ c, r }));
   assert.deepEqual(normalizedEdgeSet(reversed), forward);
-  assert.equal(matchShape(reversed, sigils).entry.id, "fire");
+  assert.equal(matchShape(reversed, sigils).entry.id, "sun");
 });
 
 test("an unrelated shape (a plain line) is not recognized", () => {
@@ -101,25 +101,25 @@ test("an open right angle (not a known closed shape) is not recognized", () => {
 });
 
 test("a stray extra edge on a sigil is still forgiven", () => {
-  // The full fire triangle (from the dictionary) plus one stray tail edge: every
+  // The full sun sigil (from the dictionary) plus one stray tail edge: every
   // template edge is still present, so this is a tolerated stray mark, not a
-  // missing edge - it must still read as fire, just at reduced confidence.
-  const fire = sigil("fire");
-  const path = fire.nodePattern.map(([c, r]) => ({ c, r }));
+  // missing edge - it must still read as sun, just at reduced confidence.
+  const sun = sigil("sun");
+  const path = sun.nodePattern.map(([c, r]) => ({ c, r }));
   const tail = { c: path[0].c, r: path[0].r - 1 }; // one edge off the start corner
   const fireWithSpur = [...path, tail];
   const match = matchShape(fireWithSpur, sigils);
-  assert.equal(match?.entry.id, "fire");
+  assert.equal(match?.entry.id, "sun");
   assert.ok(match.confidence < 1);
 });
 
 test("snapping raw pointer input recovers the shape at any scale", () => {
   const anchor = { x: 300, y: 280 };
   const spacing = CONFIG.grid.spacingPx;
-  const fire = sigil("fire");
+  const sun = sigil("sun");
 
   for (const scale of [1, 2]) {
-    const verts = fire.nodePattern.map(([c, r]) => ({ x: anchor.x + c * scale * spacing, y: anchor.y + r * scale * spacing }));
+    const verts = sun.nodePattern.map(([c, r]) => ({ x: anchor.x + c * scale * spacing, y: anchor.y + r * scale * spacing }));
     const points = [];
     for (let i = 1; i < verts.length; i++) {
       const a = verts[i - 1];
@@ -133,6 +133,6 @@ test("snapping raw pointer input recovers the shape at any scale", () => {
     }
     const path = snapTrace(points, anchor, CONFIG);
     const match = matchShape(path, sigils);
-    assert.equal(match?.entry.id, "fire", `scale ${scale}x failed to recover fire`);
+    assert.equal(match?.entry.id, "sun", `scale ${scale}x failed to recover sun`);
   }
 });

@@ -17,7 +17,7 @@ import type {
   SpellIR
 } from "../types.js";
 
-const SUPPORTED_ELEMENTS = new Set<Element>(["fire", "water", "wind", "earth", "light"]);
+const SUPPORTED_ELEMENTS = new Set<Element>(['sun', 'moon', 'void']);
 
 const SPELL_PARAMETER_TUNING = {
   focusBase: 0.46,
