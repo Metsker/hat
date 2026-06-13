@@ -61,6 +61,7 @@ interface Barrage {
   interval: number;
   elapsed: number;
   wholeWrap: boolean;
+  persistent: boolean; // a standing trap (waves): re-fires on a recharge instead of fading out
 }
 
 interface FireNodeOptions {
@@ -120,6 +121,12 @@ const CAST_INTERVAL_MIN = 120; // floor after hasten signs stack (x0.5 each)
 const CAST_INTERVAL_MAX = 4000; // ceiling after slow signs stack (x2 each)
 const CAST_HOLD_MS = 420; // the completed (fully lit) ring lingers this long at full strength
 const CAST_FADE_MS = 520; // then the whole seal fades out over this long before it clears
+// Standing-trap cadence (waves trapMode): a sealed cast does not fade - it holds
+// its ring lit and re-fires its volley forever, until erased. The per-node beat
+// is faster than a one-shot cast (a trap is a turret, not a single discharge),
+// and it recharges briefly between volleys. Both are tuned in Slice 4 (feel).
+const TRAP_INTERVAL_MS = 340; // per-node beat within a standing trap's volley
+const TRAP_RECHARGE_MS = 700; // a trap holds its ring lit this long between volleys, then re-fires
 const AREA_BLAST_MS = 320; // undirected in-area explosion fade
 const AREA_BLAST_SCALE = 2.3; // bigger than a projectile orb - it's an area hit
 const NODE_SPARK_MS = 260; // the little flash as a consumed wrap node winks out
@@ -242,6 +249,13 @@ export class Brush {
   manaMode: ManaMode;
   manaStart: number;
   maxMana: number;
+  /**
+   * Standing-trap mode (waves). When on, a sealed cast persists as a re-firing
+   * trap whose ink stays bound (its nodes still count against capacity) until
+   * the trap is erased, instead of a one-shot barrage that fades and refunds.
+   * Off everywhere else, so survivors/dungeon/playground keep transient casts.
+   */
+  trapMode: boolean;
   private _dirty: { grid: boolean; strokes: boolean; casts: boolean };
   layer: Container;
   grid: Graphics;
@@ -289,6 +303,7 @@ export class Brush {
     this.manaMode = 'total';
     this.manaStart = 0;
     this.maxMana = 0;
+    this.trapMode = false; // waves turns this on so casts become standing traps
 
     // Dirty flags: which layers need a redraw on the next render pass.
     this._dirty = { grid: true, strokes: false, casts: false };
@@ -659,12 +674,38 @@ export class Brush {
     this.publishMana();
   }
 
-  /** Distinct grid nodes currently bound in the pending composition (+ the live drag). */
+  /**
+   * Distinct grid nodes currently bound: the pending composition, the live drag,
+   * and (in trap mode) every standing trap. A cast trap's strokes leave
+   * `this.strokes`, but its nodes stay bound here, so casting a trap does not
+   * refund its ink - only erasing the trap does (ADR-0005 amends ADR-0002).
+   */
   boundNodeCount(): number {
     const seen = new Set<string>();
     for (const stroke of this.strokes) for (const n of stroke) seen.add(`${n.c},${n.r}`);
     for (const n of this.visited) seen.add(`${n.c},${n.r}`);
+    for (const n of this.trapNodes()) seen.add(`${n.c},${n.r}`);
     return seen.size;
+  }
+
+  /** Distinct grid nodes held by standing traps (persistent barrages); empty otherwise. */
+  private trapNodes(): GridNode[] {
+    if (!this.barrages.length) return [];
+    const seen = new Set<string>();
+    const out: GridNode[] = [];
+    const add = (n: GridNode) => {
+      const key = `${n.c},${n.r}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(n);
+      }
+    };
+    for (const b of this.barrages) {
+      if (!b.persistent) continue;
+      for (const n of b.wrapNodes) add(n);
+      for (const path of b.inner) for (const n of path) add(n);
+    }
+    return out;
   }
 
   /** Is node (c, r) already bound - in a pending shape or the live drag? */
@@ -803,8 +844,34 @@ export class Brush {
    * deleting either. Returns whether anything changed.
    */
   erasePointAt(x: number, y: number): boolean {
+    if (this.eraseTrapAt(x, y)) return true; // a standing trap takes precedence over pending ink
     if (this.eraseAt(x, y)) return true;
     return this.eraseEdgeAt(x, y);
+  }
+
+  /**
+   * In trap mode, remove the standing trap whose ink the eraser touches and free
+   * its bound mana (the only way to reclaim a trap's ink, ADR-0005). Returns
+   * whether a trap was removed.
+   */
+  private eraseTrapAt(x: number, y: number): boolean {
+    if (!this.trapMode) return false;
+    for (let i = 0; i < this.barrages.length; i += 1) {
+      const b = this.barrages[i];
+      if (!b.persistent) continue;
+      const onNode = (n: GridNode) => {
+        const p = this.nodePx(n.c, n.r);
+        return Math.hypot(p.x - x, p.y - y) <= ERASE_RADIUS;
+      };
+      if (b.wrapNodes.some(onNode) || b.inner.some((path) => path.some(onNode))) {
+        this.barrages.splice(i, 1);
+        // 'strokes' republishes mana (trapNodes shrank); 'casts' redraws without it;
+        // 'grid' so the reveal/footprint frees up.
+        this.markDirty('grid', 'strokes', 'casts');
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -1149,9 +1216,12 @@ export class Brush {
     const wrapNodes = this.uniqueNodes(group.wrap);
     const aim = { x: ir?.direction?.x ?? 0, y: ir?.direction?.y ?? 0 };
     const wholeWrap = (ir.mods?.[WRAP_BURST_MOD] ?? 0) > 0;
+    // A standing trap beats faster than a one-shot cast (it is a turret, not a
+    // single discharge); both honour the spell's hasten/slow signs.
+    const baseInterval = this.trapMode ? TRAP_INTERVAL_MS : CAST_INTERVAL_MS;
     const interval = Math.min(
       CAST_INTERVAL_MAX,
-      Math.max(CAST_INTERVAL_MIN, CAST_INTERVAL_MS * (ir?.castIntervalScale ?? 1))
+      Math.max(CAST_INTERVAL_MIN, baseInterval * (ir?.castIntervalScale ?? 1))
     );
 
     this.barrages.push({
@@ -1175,7 +1245,8 @@ export class Brush {
       speed: PROJECTILE_SPEED * (0.7 + (ir.force ?? 0) * 0.6),
       interval,
       elapsed: interval, // fire/fill the first visual node immediately
-      wholeWrap
+      wholeWrap,
+      persistent: this.trapMode // waves: this seal becomes a standing trap, not a one-shot
     });
     this._nextBarrageId += 1;
 
@@ -1183,44 +1254,65 @@ export class Brush {
     this.onCast?.(); // "a spell was activated" - the waves director summons the wave on the first
   }
 
-  /** Advance every active barrage; fire due nodes; retire completed ones. */
+  /** Advance every active barrage; fire due nodes; recharge traps; retire one-shots. */
   stepCasts(ticker: Ticker) {
     let changed = false;
     const survivors: Barrage[] = [];
     for (const b of this.barrages) {
-      b.elapsed += ticker.deltaMS;
-      while (b.fired < b.wrapNodes.length && b.elapsed >= b.interval) {
-        b.elapsed -= b.interval;
-        this.fireNode(b, b.wrapNodes[b.fired], {
-          completesCast: !b.wholeWrap && b.fired === b.wrapNodes.length - 1,
-          resolveEffect: !b.wholeWrap,
-          showNodeSpark: true
-        });
-        b.fired += 1;
-        changed = true;
-      }
-      if (b.wholeWrap && b.resolved < b.wrapNodes.length) {
-        const count = Math.min(WRAP_BURST_NODES_PER_FRAME, b.wrapNodes.length - b.resolved);
-        for (let i = 0; i < count; i += 1) {
-          const completesCast = b.resolved === b.wrapNodes.length - 1;
-          const completionDelayMs = completesCast ? this.remainingVisualMs(b) : 0;
-          this.fireNode(b, b.wrapNodes[b.resolved], {
-            completesCast,
-            completionDelayMs,
-            resolveEffect: true,
-            showNodeSpark: false
+      // A standing trap idles (ring held lit, no firing) while no wave is on the
+      // field, so it doesn't blast empty ground during the between-wave build.
+      const idle = b.persistent && !gameState.waveActive;
+      if (!idle) {
+        b.elapsed += ticker.deltaMS;
+        while (b.fired < b.wrapNodes.length && b.elapsed >= b.interval) {
+          b.elapsed -= b.interval;
+          this.fireNode(b, b.wrapNodes[b.fired], {
+            completesCast: !b.wholeWrap && b.fired === b.wrapNodes.length - 1,
+            resolveEffect: !b.wholeWrap,
+            showNodeSpark: true
           });
-          b.resolved += 1;
+          b.fired += 1;
           changed = true;
+        }
+        if (b.wholeWrap && b.resolved < b.wrapNodes.length) {
+          const count = Math.min(WRAP_BURST_NODES_PER_FRAME, b.wrapNodes.length - b.resolved);
+          for (let i = 0; i < count; i += 1) {
+            const completesCast = b.resolved === b.wrapNodes.length - 1;
+            const completionDelayMs = completesCast ? this.remainingVisualMs(b) : 0;
+            this.fireNode(b, b.wrapNodes[b.resolved], {
+              completesCast,
+              completionDelayMs,
+              resolveEffect: true,
+              showNodeSpark: false
+            });
+            b.resolved += 1;
+            changed = true;
+          }
         }
       }
       if (b.fired >= b.wrapNodes.length) {
+        if (b.persistent) {
+          // Trap: the volley is spent. Hold the ring lit, recharge, then re-fire.
+          // An idle trap (no wave) just waits with its ring full.
+          if (!idle) {
+            b.holdElapsed += ticker.deltaMS;
+            changed = true;
+            if (b.holdElapsed >= TRAP_RECHARGE_MS) {
+              b.fired = 0;
+              b.resolved = 0;
+              b.holdElapsed = 0;
+              b.elapsed = b.interval; // first bolt of the next volley fires at once
+            }
+          }
+          survivors.push(b);
+          continue;
+        }
         b.holdElapsed += ticker.deltaMS; // hold, then fade the completed seal out
         changed = true; // keep redrawing so the fade animates
         if (b.holdElapsed >= CAST_HOLD_MS + CAST_FADE_MS) {
           continue; // fully faded; drop it (do not keep in survivors)
         }
-      } else {
+      } else if (!idle) {
         changed = true; // still filling - redraw every frame so the progress line creeps smoothly
       }
       survivors.push(b);
@@ -1423,9 +1515,13 @@ export class Brush {
       const N = b.wrapNodes.length;
       const ink: StrokeStyle = { width: LINK_WIDTH, color: INK_COLOR, cap: 'round', join: 'round' };
       // Once the ring closes the seal holds briefly, then this fades 1 -> 0 so the
-      // completed spell dissolves instead of vanishing in a single frame.
-      const fade =
-        b.fired >= N ? Math.max(0, 1 - Math.max(0, b.holdElapsed - CAST_HOLD_MS) / CAST_FADE_MS) : 1;
+      // completed spell dissolves instead of vanishing in a single frame. A standing
+      // trap never fades - it stays fully lit and re-traces its progress each volley.
+      const fade = b.persistent
+        ? 1
+        : b.fired >= N
+          ? Math.max(0, 1 - Math.max(0, b.holdElapsed - CAST_HOLD_MS) / CAST_FADE_MS)
+          : 1;
 
       // Fractional progress: the tip TRAILS at the last-fired node (fired-1) and
       // creeps toward the next, so it stays in lockstep with that node's spark and
@@ -1488,6 +1584,7 @@ export class Brush {
    */
   fadeOutCasts() {
     for (const b of this.barrages) {
+      if (b.persistent) continue; // standing traps outlive a wave clear - they are the network
       b.fired = b.wrapNodes.length; // mark visual complete
       b.resolved = b.wrapNodes.length; // stop pending hidden wrap-burst work
       b.holdElapsed = Math.max(b.holdElapsed, CAST_HOLD_MS); // skip the hold, fade now

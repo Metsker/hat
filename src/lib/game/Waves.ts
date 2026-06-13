@@ -100,6 +100,7 @@ export class Waves {
     if (this.brush) this.brush.onCast = () => this.onPlayerCast(); // first spell summons the wave
     this.enemies.spawning = false; // we drive spawns, not the endless ramp
     this.enemies.playerDeathEndsRun = false; // the rift is the lose condition; the witch respawns
+    if (this.brush) this.brush.trapMode = true; // casts become standing traps, ink stays bound
     this.gates = new Gates(app, world);
     // Clearing a wave drops a mana orb at each portal; collecting one grows capacity.
     this.pickups = new ManaPickups(app, world, () => this.brush?.addMaxMana(UPGRADE_MANA));
@@ -186,7 +187,8 @@ export class Waves {
     if (left === 0) {
       this.active = false;
       gameState.setWaveActive(false);
-      this.brush?.fadeOutCasts(); // wind the player's active spells down with a fade
+      // Traps persist across the clear (they are the standing network); they just
+      // idle until the next wave is summoned. Nothing to fade.
       this.pickups.dropAt(this.gates.positions()); // each cleared portal leaves a mana orb
       this.armGatesFor(this.wave + 1); // preview the next wave's gates while we wait again
     }
@@ -261,6 +263,7 @@ export class Waves {
     if (this.brush) this.brush.onCast = undefined; // drop our hook before the brush outlives us
     this.enemies.setObjective(null); // unhook the rift before it is freed
     this.enemies.playerDeathEndsRun = true; // restore the shared default for other modes
+    if (this.brush) this.brush.trapMode = false; // restore transient casts for other modes
     this.rift?.destroy();
     this.rift = null;
     gameState.clearRift();
