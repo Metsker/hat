@@ -1173,10 +1173,12 @@ export class Brush {
     }
     g.stroke({ width: 1, color: GUIDE_COLOR, alpha: 0.16 });
 
-    // Hollow snap-target dots, brighter the closer to a reveal centre.
+    // Hollow snap-target dots, brighter the closer to a reveal centre. Radius
+    // shrinks with the camera zoom so the lattice stays proportional to the tiles.
+    const z = this.world?.zoom ?? 1;
     for (const [level, pts] of dotLevels) {
-      for (const p of pts) g.circle(p.x, p.y, NODE_RADIUS);
-      g.stroke({ width: 2, color: GUIDE_COLOR, alpha: 0.55 * (level / REVEAL_LEVELS) });
+      for (const p of pts) g.circle(p.x, p.y, NODE_RADIUS * z);
+      g.stroke({ width: 2 * z, color: GUIDE_COLOR, alpha: 0.55 * (level / REVEAL_LEVELS) });
     }
   }
 
@@ -1188,6 +1190,7 @@ export class Brush {
    */
   private glowPolylines(g: Graphics, paths: GridNode[][], color: number, close: boolean, alphaScale: number) {
     if (alphaScale <= 0) return;
+    const z = this.world?.zoom ?? 1; // shrink stroke widths with the camera zoom
     for (const step of LINK_GLOW_STEPS) {
       let drew = false;
       for (const path of paths) {
@@ -1202,7 +1205,7 @@ export class Brush {
         drew = true;
       }
       if (drew) {
-        g.stroke({ width: step.width, color, cap: 'round', join: 'round', alpha: step.alpha * alphaScale });
+        g.stroke({ width: step.width * z, color, cap: 'round', join: 'round', alpha: step.alpha * alphaScale });
       }
     }
   }
@@ -1210,10 +1213,11 @@ export class Brush {
   /** Soft additive halo discs under a set of lit nodes - a pool of light per dot. */
   private glowNodes(g: Graphics, nodes: GridNode[], color: number, alphaScale: number) {
     if (alphaScale <= 0 || !nodes.length) return;
+    const z = this.world?.zoom ?? 1; // shrink halo radii with the camera zoom
     for (const step of NODE_GLOW_STEPS) {
       for (const n of nodes) {
         const p = this.nodePx(n.c, n.r);
-        g.circle(p.x, p.y, NODE_RADIUS * step.scale);
+        g.circle(p.x, p.y, NODE_RADIUS * step.scale * z);
       }
       g.fill({ color, alpha: step.alpha * alphaScale });
     }
@@ -1227,6 +1231,7 @@ export class Brush {
     link.clear();
     lit.clear();
     glow.clear();
+    const z = this.world?.zoom ?? 1; // ink line widths + dot radii shrink with the camera zoom
 
     const paths = this.visited.length ? [...this.strokes, this.visited] : this.strokes;
     const nodes = uniqueTraceNodes(paths);
@@ -1249,7 +1254,7 @@ export class Brush {
       link.moveTo(pa.x, pa.y).lineTo(pb.x, pb.y);
     }
     if (edges.length) {
-      link.stroke({ width: LINK_WIDTH, color: INK_COLOR, cap: 'round', join: 'round', alpha: 0.95 });
+      link.stroke({ width: LINK_WIDTH * z, color: INK_COLOR, cap: 'round', join: 'round', alpha: 0.95 });
     }
 
     // Leader from the last snapped node out to the live tip, so the tip stays
@@ -1260,18 +1265,18 @@ export class Brush {
       link
         .moveTo(a.x, a.y)
         .lineTo(tip.x, tip.y)
-        .stroke({ width: LINK_WIDTH, color: INK_COLOR, cap: 'round', alpha: 0.45 });
+        .stroke({ width: LINK_WIDTH * z, color: INK_COLOR, cap: 'round', alpha: 0.45 });
     }
 
     for (const n of nodes) {
       const p = this.nodePx(n.c, n.r);
-      lit.circle(p.x, p.y, NODE_HIT_RADIUS).fill({ color: INK_COLOR, alpha: 0.16 });
-      lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: INK_COLOR, alpha: 0.95 });
+      lit.circle(p.x, p.y, NODE_HIT_RADIUS * z).fill({ color: INK_COLOR, alpha: 0.16 });
+      lit.circle(p.x, p.y, NODE_RADIUS * z).fill({ color: INK_COLOR, alpha: 0.95 });
     }
 
     // A marker on the live pointer itself, shown even before it reaches a node.
     if (tip) {
-      lit.circle(tip.x, tip.y, TIP_RADIUS).fill({ color: INK_COLOR, alpha: 0.9 });
+      lit.circle(tip.x, tip.y, TIP_RADIUS * z).fill({ color: INK_COLOR, alpha: 0.9 });
     }
 
     // Every change to the pending composition flows through here (draw, erase,
@@ -1555,6 +1560,7 @@ export class Brush {
     lit.clear();
     glow.clear();
     if (!this.barrages.length) return;
+    const z = this.world?.zoom ?? 1; // seal line widths + dot radii shrink with the camera zoom
 
     const polyline = (path: GridNode[], close: boolean, opts: StrokeInput) => {
       if (!path.length || (path.length < 2 && !close)) return;
@@ -1582,13 +1588,13 @@ export class Brush {
       for (const step of LINK_GLOW_STEPS) {
         glow.moveTo(pts[0].x, pts[0].y);
         for (let i = 1; i < pts.length; i += 1) glow.lineTo(pts[i].x, pts[i].y);
-        glow.stroke({ width: step.width, color, cap: 'round', join: 'round', alpha: step.alpha * alphaScale });
+        glow.stroke({ width: step.width * z, color, cap: 'round', join: 'round', alpha: step.alpha * alphaScale });
       }
     };
 
     for (const b of this.barrages) {
       const N = b.wrapNodes.length;
-      const ink: StrokeStyle = { width: LINK_WIDTH, color: INK_COLOR, cap: 'round', join: 'round' };
+      const ink: StrokeStyle = { width: LINK_WIDTH * z, color: INK_COLOR, cap: 'round', join: 'round' };
       // Once the ring closes the seal holds briefly, then this fades 1 -> 0 so the
       // completed spell dissolves instead of vanishing in a single frame. A standing
       // trap never fades - it stays fully lit and re-traces its progress each volley.
@@ -1623,14 +1629,14 @@ export class Brush {
       // The ring: a full, intact, dim track for the whole cast.
       polyline(b.wrapNodes, true, { ...ink, alpha: 0.4 * fade });
       // Progress: a bright line over the ring, creeping smoothly to the fractional tip.
-      polylinePx(progPts, { width: LINK_WIDTH + 2, color: b.color, cap: 'round', join: 'round', alpha: 0.95 * fade });
+      polylinePx(progPts, { width: (LINK_WIDTH + 2) * z, color: b.color, cap: 'round', join: 'round', alpha: 0.95 * fade });
 
       // Engine dots.
       for (const path of b.inner) {
         for (const n of path) {
           const p = this.nodePx(n.c, n.r);
-          lit.circle(p.x, p.y, NODE_HIT_RADIUS).fill({ color: INK_COLOR, alpha: 0.16 * fade });
-          lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: INK_COLOR, alpha: 0.95 * fade });
+          lit.circle(p.x, p.y, NODE_HIT_RADIUS * z).fill({ color: INK_COLOR, alpha: 0.16 * fade });
+          lit.circle(p.x, p.y, NODE_RADIUS * z).fill({ color: INK_COLOR, alpha: 0.95 * fade });
         }
       }
       // Ring dots: a node lights (element colour) exactly when the visible cast
@@ -1638,7 +1644,7 @@ export class Brush {
       for (let i = 0; i < N; i += 1) {
         const p = this.nodePx(b.wrapNodes[i].c, b.wrapNodes[i].r);
         const done = i < b.fired;
-        lit.circle(p.x, p.y, NODE_RADIUS).fill({ color: done ? b.color : INK_COLOR, alpha: (done ? 1 : 0.85) * fade });
+        lit.circle(p.x, p.y, NODE_RADIUS * z).fill({ color: done ? b.color : INK_COLOR, alpha: (done ? 1 : 0.85) * fade });
       }
     }
   }
