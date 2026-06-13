@@ -5,6 +5,7 @@ import { ManaPickups } from './ManaPickups.js';
 import { Rift } from './Rift.js';
 import type { World } from './World.js';
 import type { Enemies } from './Enemies.js';
+import type { Enemy } from './Enemy.js';
 import type { Brush } from './Brush.js';
 import type { EnemyKind } from './types.js';
 
@@ -56,6 +57,13 @@ const RIFT_GATE_CLEARANCE_TILES = 5; // keep gates this far off the rift
 // network growth (a few more trap/wall nodes). The wave-clear orbs remain the
 // bigger, between-wave reward; this just rewards active defending.
 const KILLS_PER_MANA = 8; // kills per +1 capacity
+
+// Later waves harden the individual enemies too, not just their numbers/mix, so a
+// maxed-out 6-gate run keeps escalating instead of capping against fixed-stat foes.
+// HP/damage ramp with the wave (compounding the count + tougher-kind growth in
+// waveComposition). Tune to taste.
+const WAVE_HP_GROWTH = 0.16; // +16% max HP per wave past the first
+const WAVE_DMG_GROWTH = 0.07; // +7% contact damage per wave past the first
 
 /** How many gates open for wave `n`: one at wave 1, one more each wave, capped. */
 function gateCount(n: number): number {
@@ -249,9 +257,17 @@ export class Waves {
         this.gates.nextSpawn() ??
         this.enemies.spawnPoint() ??
         { x: this.world.worldX, y: this.world.worldY }; // last-ditch: only if every gate is off-floor
-      this.enemies.spawn(kind, p.x, p.y);
+      this.scaleEnemy(this.enemies.spawn(kind, p.x, p.y));
     }
     this.streamMs = STREAM_INTERVAL_MS;
+  }
+
+  /** Harden a freshly-spawned enemy by the current wave: scale its HP + contact damage. */
+  private scaleEnemy(e: Enemy) {
+    const w = Math.max(0, this.wave - 1); // wave 1 = base stats
+    e.maxHp = Math.round(e.maxHp * (1 + w * WAVE_HP_GROWTH));
+    e.hp = e.maxHp;
+    e.damage = Math.max(1, Math.round(e.damage * (1 + w * WAVE_DMG_GROWTH)));
   }
 
   /** Open a fresh batch of gates for wave `n` (sized by {@link gateCount}), clear of the rift. */

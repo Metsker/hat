@@ -34,6 +34,7 @@ const WATER_POOL_TICK_DMG = 1;
 const WIND_KNOCKBACK = 1440;
 const LIGHT_ROOT_MS = 700;
 const LIGHT_BEAM_WIDTH = 52; // px; also the hit corridor half-width-ish
+const LIGHT_PIERCE_FALLOFF = 0.6; // each enemy further down the beam takes this much of the previous one's damage
 const EARTH_PULSE_RADIUS_SCALE = 1.4;
 const EARTH_PULSE_DAMAGE_SCALE = 0.8;
 const EARTH_PULSE_KNOCKBACK = 520;
@@ -189,15 +190,20 @@ export function registerElementBehaviors(sys: SpellSystem) {
       }
       const damage = sys.damageFor(unit.ir, 1.1);
       if (sys.hitsWall(x, y)) sys.damageWalls(x, y, LIGHT_BEAM_WIDTH, damage); // sear the wall it ends on
+      // The beam marches from the sigil outward, so enemies are hit in order of
+      // distance; each one it pierces saps it, so deeper enemies take less.
       const hitIds = new Set();
+      let pierced = 0;
       for (let d = 0; d <= len; d += step) {
         const px = unit.origin.x + ax * d;
         const py = unit.origin.y + ay * d;
         enemies.queryCircle(px, py, LIGHT_BEAM_WIDTH, (e) => {
           if (hitIds.has(e.id)) return;
           hitIds.add(e.id);
-          sys.damageEnemy(e, damage, ax, ay, 240);
+          const dmg = Math.max(1, Math.round(damage * Math.pow(LIGHT_PIERCE_FALLOFF, pierced)));
+          sys.damageEnemy(e, dmg, ax, ay, 240);
           sys.applySlow(e, 0, LIGHT_ROOT_MS / 2); // a flash-blind stagger
+          pierced += 1;
         });
       }
       fx.beam({
