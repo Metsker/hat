@@ -21,6 +21,11 @@ function createGameState() {
   let wave = $state(0);
   let waveActive = $state(false);
   let waveEnemiesLeft = $state(0);
+  // Waves mode rift: the integrity of the point the player defends. Each enemy
+  // that leaks to it costs one; the run ends at zero (the witch dying only
+  // benches her). Other modes leave both 0 and the HUD readout hidden.
+  let riftIntegrity = $state(0);
+  let riftMaxIntegrity = $state(0);
   // Mana - the conserved ink budget (ADR-0002), surfaced to the player as "mana".
   // Drawing a node binds one; casting or erasing refunds it, so `mana` is the
   // headroom left to draw with, capped by `maxMana`. Only the waves mode enforces
@@ -49,6 +54,8 @@ function createGameState() {
     get wave() { return wave; },
     get waveActive() { return waveActive; },
     get waveEnemiesLeft() { return waveEnemiesLeft; },
+    get riftIntegrity() { return riftIntegrity; },
+    get riftMaxIntegrity() { return riftMaxIntegrity; },
     get mana() { return mana; },
     get maxMana() { return maxMana; },
     get dungeonRoom() { return dungeonRoom; },
@@ -87,6 +94,15 @@ function createGameState() {
     setWaveEnemiesLeft(value: number) {
       if (value !== waveEnemiesLeft) waveEnemiesLeft = value;
     },
+    /** Publish rift integrity (`value` of `max`); the Waves director owns the truth. */
+    setRift(value: number, max?: number) {
+      if (value !== riftIntegrity) riftIntegrity = value;
+      if (max !== undefined && max !== riftMaxIntegrity) riftMaxIntegrity = max;
+    },
+    clearRift() {
+      riftIntegrity = 0;
+      riftMaxIntegrity = 0;
+    },
     /** Publish the ink budget (`value` available out of `max`); Brush owns the truth. */
     setMana(value: number, max?: number) {
       mana = value;
@@ -124,6 +140,8 @@ function createGameState() {
       wave = 0;
       waveActive = false;
       waveEnemiesLeft = 0;
+      riftIntegrity = 0;
+      riftMaxIntegrity = 0;
       // Brush.resetMana() republishes these right after on restart (waves mode).
       mana = 0;
       maxMana = 0;

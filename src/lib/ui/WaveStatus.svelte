@@ -8,6 +8,14 @@
 
 <div class="wave-status" aria-live="polite">
   <div class="wave-num">{gameState.wave > 0 ? `Wave ${gameState.wave}` : 'Get ready'}</div>
+  {#if gameState.riftMaxIntegrity > 0}
+    <div
+      class="rift"
+      class:danger={gameState.riftIntegrity <= gameState.riftMaxIntegrity * 0.34}
+    >
+      Rift <span class="count">{gameState.riftIntegrity}</span> / {gameState.riftMaxIntegrity}
+    </div>
+  {/if}
   {#if gameState.waveActive}
     <div class="wave-timer">
       <span class="count">{gameState.waveEnemiesLeft}</span>
@@ -52,6 +60,27 @@
     font-size: 12px;
     letter-spacing: 0.04em;
     color: #9a90b4;
+  }
+  .rift {
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #b9a0ff;
+    text-shadow: 0 0 8px #8f6fff55;
+  }
+  .rift.danger {
+    color: #ff8a96;
+    text-shadow: 0 0 10px #ff5d6c88;
+    animation: rift-pulse 0.9s ease-in-out infinite;
+  }
+  @keyframes rift-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
+    }
   }
   .count {
     color: #f0eaff;

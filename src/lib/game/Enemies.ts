@@ -71,6 +71,10 @@ export class Enemies {
   spawnTimer: number;
   paused: boolean;
   spawning: boolean;
+  // Whether the witch falling ends the run. True everywhere except waves, where
+  // the rift is the lose condition and a downed witch respawns (the Waves
+  // director sets this false and handles her revival).
+  playerDeathEndsRun: boolean;
   // Flow field state (sized lazily from the tilemap).
   private _flowDir: Int8Array | null; // step direction per tile, toward the player
   private _flowDist: Uint16Array | null; // BFS depth (0xffff = unreachable)
@@ -89,6 +93,7 @@ export class Enemies {
     this.spawnTimer = FIRST_SPAWN_DELAY;
     this.paused = false;
     this.spawning = true; // false in the spell-testing playground - no horde, just dummies
+    this.playerDeathEndsRun = true; // waves flips this off (the rift is the lose condition)
 
     // Flow field state (sized lazily from the tilemap).
     this._flowDir = null;
@@ -164,6 +169,19 @@ export class Enemies {
     enemy.speed = 0; // rooted in place; knockback still shoves it, then decays
     enemy.damage = 0; // harmless: contact won't hurt the witch
     return enemy;
+  }
+
+  /**
+   * Remove an enemy that has reached an objective (a "leak"): it passed through,
+   * so it vanishes now with no death animation and no kill credit. Flagged here
+   * and freed by the end-of-frame cleanup pass in update(), so it is safe to call
+   * mid-iteration (e.g. from a rift's onDamage during the per-enemy loop).
+   */
+  consume(e: Enemy) {
+    if (e.dead) return;
+    e.dying = true; // drop it out of steering + aliveCount immediately
+    e.dead = true; // the cleanup pass at the end of update() destroys + splices it
+    e.sprite.visible = false; // gone from view this frame
   }
 
   // --- flow field ------------------------------------------------------------
@@ -243,6 +261,11 @@ export class Enemies {
   private targetFor(e: Enemy): EnemyTarget {
     const objective = this._objective;
     if (objective?.active) {
+      // A fallen witch holds no aggro, so the horde pours straight into the
+      // objective while she is down (her body no longer baits them off it).
+      if (this.world.player.dead) {
+        return { kind: 'objective', x: objective.x, y: objective.y, objective };
+      }
       const dx = this.world.worldX - e.x;
       const dy = this.world.worldY - e.y;
       if (Math.hypot(dx, dy) > objective.aggroRange) {
@@ -549,7 +572,7 @@ export class Enemies {
         }
       } else if (playerAlive && e.damage > 0) {
         if (this.touchingTarget(e, target)) {
-          if (this.world.player.hurt(e.damage)) {
+          if (this.world.player.hurt(e.damage) && this.playerDeathEndsRun) {
             gameState.setGameOver(true);
           }
           gameState.setHp(this.world.player.hp, this.world.player.maxHp);
