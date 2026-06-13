@@ -24,19 +24,23 @@ const PICKUP_DIST = 70; // px; how near the witch must get to collect (< one til
 const BOB_AMP = 7; // px; vertical bob while waiting
 const BOB_HZ = 0.0024; // bob angular speed (radians per ms)
 const ABSORB_MS = 240; // collect flourish: swell + fade before the orb clears
+const POINTER_MARGIN = 84; // px the edge arrow sits inside the viewport border
 
 interface Orb {
   cx: number; // world centre
   cy: number;
   container: Container;
   light: LayeredLight;
+  pointer: Container; // screen-space edge arrow toward this orb when off-screen
   phase: number; // bob/pulse phase offset (ms) so orbs aren't in lockstep
   absorbing: number; // ms into the collect flourish, or -1 while still waiting
 }
 
 export class ManaPickups {
   private world: World;
+  private app: Application;
   private layer: Container; // world-space markers, behind the actors
+  private pointerLayer: Container; // screen-space edge arrows, atop the stage
   private lightTexture: Texture; // we own it; freed in destroy()
   private orbs: Orb[];
   private onCollect: () => void;
@@ -48,6 +52,7 @@ export class ManaPickups {
    */
   constructor(app: Application, world: World, onCollect: () => void) {
     this.world = world;
+    this.app = app;
     this.onCollect = onCollect;
     this.lightTexture = bakeLightTexture(app.renderer);
     this.orbs = [];
@@ -56,6 +61,9 @@ export class ManaPickups {
     // Behind the actors (above the floor + lights), the same slot the gates use,
     // so the witch's sprite passes over an orb as she collects it.
     world.cameraFront.addChildAt(this.layer, world.cameraFront.getChildIndex(world.entities));
+    // Edge arrows are screen-space UI on top of the scrolling world (like the gates').
+    this.pointerLayer = new Container();
+    app.stage.addChild(this.pointerLayer);
   }
 
   /** Leave a reward orb at each given world spot (the portals just cleared). */
@@ -88,7 +96,49 @@ export class ManaPickups {
     container.addChild(light.container, glow, core);
     this.layer.addChild(container);
 
-    return { cx, cy, container, light, phase: ((cx * 13 + cy * 29) | 0) % 1000, absorbing: -1 };
+    const pointer = this.makePointer();
+    this.pointerLayer.addChild(pointer);
+
+    return { cx, cy, container, light, pointer, phase: ((cx * 13 + cy * 29) | 0) % 1000, absorbing: -1 };
+  }
+
+  /** A small gold chevron pointing along +x; rotated each frame toward its orb. */
+  private makePointer(): Container {
+    const c = new Container();
+    const glow = new Graphics();
+    glow.poly([34, 0, -14, -22, -14, 22]).fill({ color: 0xffffff });
+    glow.blendMode = 'add';
+    glow.tint = ORB_COLOR;
+    glow.alpha = 0.4;
+    const head = new Graphics();
+    head.poly([26, 0, -10, -15, -10, 15]).fill({ color: 0xffffff });
+    head.tint = ORB_COLOR;
+    const core = new Graphics();
+    core.poly([18, 0, -3, -7, -3, 7]).fill({ color: 0xfff3c8 });
+    c.addChild(glow, head, core);
+    c.visible = false; // shown only while its orb is off-screen
+    return c;
+  }
+
+  /** Park an orb's arrow on the viewport rim when the orb is off-screen; else hide it. */
+  private layoutPointer(orb: Orb) {
+    const cam = this.world.camera.position;
+    const sc = this.app.screen;
+    const z = this.world.zoom; // orb world pos -> screen accounts for camera zoom
+    const halfW = sc.width / 2;
+    const halfH = sc.height / 2;
+    const dx = orb.cx * z + cam.x - halfW;
+    const dy = orb.cy * z + cam.y - halfH;
+    const bx = halfW - POINTER_MARGIN;
+    const by = halfH - POINTER_MARGIN;
+    if (Math.abs(dx) <= bx && Math.abs(dy) <= by) {
+      orb.pointer.visible = false; // orb is comfortably in view
+      return;
+    }
+    const scale = Math.min(bx / (Math.abs(dx) || 1e-3), by / (Math.abs(dy) || 1e-3));
+    orb.pointer.visible = true;
+    orb.pointer.position.set(halfW + dx * scale, halfH + dy * scale);
+    orb.pointer.rotation = Math.atan2(dy, dx);
   }
 
   /** Animate every orb; collect (and grant) any the witch has reached this frame. */
@@ -104,9 +154,11 @@ export class ManaPickups {
       if (orb.absorbing >= 0) {
         // Collect flourish: swell outward and fade, then drop the orb.
         orb.absorbing += dtMS;
+        orb.pointer.visible = false; // collected - no arrow
         const t = orb.absorbing / ABSORB_MS;
         if (t >= 1) {
           orb.container.destroy({ children: true });
+          orb.pointer.destroy({ children: true });
           continue; // fully absorbed; do not keep it
         }
         orb.container.scale.set(1 + t * 1.6);
@@ -115,8 +167,9 @@ export class ManaPickups {
         continue;
       }
 
-      // Waiting: bob gently and watch for the witch.
+      // Waiting: bob gently and watch for the witch; the arrow tracks it if off-screen.
       orb.container.position.set(orb.cx, orb.cy + Math.sin(orb.phase * BOB_HZ) * BOB_AMP);
+      this.layoutPointer(orb);
       if (Math.hypot(orb.cx - px, orb.cy - py) <= PICKUP_DIST) {
         orb.absorbing = 0; // reached - start the absorb and grant the upgrade now
         this.onCollect();
@@ -128,13 +181,17 @@ export class ManaPickups {
 
   /** Wipe all orbs (restart). */
   reset() {
-    for (const orb of this.orbs) orb.container.destroy({ children: true });
+    for (const orb of this.orbs) {
+      orb.container.destroy({ children: true });
+      orb.pointer.destroy({ children: true });
+    }
     this.orbs = [];
   }
 
   destroy() {
     this.reset();
     this.layer.destroy({ children: true });
+    this.pointerLayer.destroy({ children: true });
     this.lightTexture.destroy(true); // free the baked texture every orb light shared
   }
 }

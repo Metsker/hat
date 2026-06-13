@@ -104,15 +104,16 @@ export class Waves {
     this.enemies = enemies;
     this.brush = brush ?? null;
     this.brush?.configureMana(START_MANA); // waves runs on a finite, upgradable mana budget
-    if (this.brush) this.brush.onCast = () => this.onPlayerCast(); // first spell summons the wave
     this.enemies.spawning = false; // we drive spawns, not the endless ramp
     this.enemies.playerDeathEndsRun = false; // the rift is the lose condition; the witch respawns
     if (this.brush) {
       this.brush.trapMode = true; // casts become standing traps, ink stays bound
-      // Build mode draws barricades; forbid any that seal the rift off, and reroute
-      // the horde when the maze changes.
-      this.brush.canCarveBarricade = () => this.riftGatesConnected();
-      this.brush.onWallsChanged = () => this.enemies.invalidateFlow();
+      // SPACE arms every prepared (sealed) spell and summons the wave; reroute the
+      // horde at the same time so freshly-raised earth walls take effect at once.
+      this.brush.onArm = () => {
+        this.enemies.invalidateFlow();
+        this.onPlayerCast();
+      };
     }
     this.gates = new Gates(app, world);
     // Clearing a wave drops a mana orb at each portal; collecting one grows capacity.
@@ -131,10 +132,8 @@ export class Waves {
     this.respawnMs = RESPAWN_DELAY_MS;
     this._lastKills = gameState.kills; // App resets gameState before us, so this rebaselines to 0
     this._killCredit = 0;
-    this.world.tilemap?.clearBarricades(); // tear down last run's maze
+    this.world.tilemap?.clearRamparts(); // tear down last run's earth walls
     this.enemies.invalidateFlow();
-    if (this.brush) this.brush.wallMode = false;
-    gameState.setWallMode(false);
     this.gates.reset();
     this.pickups.reset(); // clear any uncollected upgrade orbs
     this.brush?.resetMana(); // rewind capacity to the run's starting value
@@ -220,8 +219,9 @@ export class Waves {
     if (left === 0) {
       this.active = false;
       gameState.setWaveActive(false);
-      // Traps persist across the clear (they are the standing network); they just
-      // idle until the next wave is summoned. Nothing to fade.
+      // Wave cleared: turn the standing traps back into editable ink (earth walls
+      // drop with them) so the player can revise the layout, then re-arm with SPACE.
+      this.brush?.deactivateCasts();
       this.pickups.dropAt(this.gates.positions()); // each cleared portal leaves a mana orb
       this.armGatesFor(this.wave + 1); // preview the next wave's gates while we wait again
     }
@@ -262,21 +262,6 @@ export class Waves {
     this.gates.arm(gateCount(n), { avoid });
   }
 
-  /**
-   * Whether every armed gate can still reach the rift across the walkable maze -
-   * the guard the brush calls before committing a barricade (a wall that fails it
-   * is rolled back), so the rift can never be fully walled off.
-   */
-  private riftGatesConnected(): boolean {
-    const tm = this.world.tilemap;
-    const r = this.rift;
-    if (!tm || !r) return true;
-    const t = tm.tilePx;
-    const rift = { tx: Math.floor(r.x / t), ty: Math.floor(r.y / t) };
-    const gates = this.gates.positions().map((p) => ({ tx: Math.floor(p.cx / t), ty: Math.floor(p.cy / t) }));
-    return tm.allReachableFrom(rift, gates);
-  }
-
   /** Live (not-yet-dying) enemies remaining on the field. */
   aliveCount(): number {
     let n = 0;
@@ -301,6 +286,7 @@ export class Waves {
       [this.queue[i], this.queue[j]] = [this.queue[j], this.queue[i]];
     }
     this.streamMs = 0; // release the first beat immediately
+    this.gates.flare(); // feedback: the portals surge as the wave is summoned
     gameState.setWave(n);
     gameState.setWaveActive(true);
     gameState.setWaveEnemiesLeft(this.queue.length);
@@ -308,17 +294,13 @@ export class Waves {
 
   destroy() {
     this.app.ticker.remove(this._tick);
-    if (this.brush) this.brush.onCast = undefined; // drop our hook before the brush outlives us
     this.enemies.setObjective(null); // unhook the rift before it is freed
     this.enemies.playerDeathEndsRun = true; // restore the shared default for other modes
     if (this.brush) {
       this.brush.trapMode = false; // restore transient casts for other modes
-      this.brush.wallMode = false;
-      this.brush.canCarveBarricade = undefined;
-      this.brush.onWallsChanged = undefined;
+      this.brush.onArm = undefined; // drop our hook before the brush outlives us
     }
-    this.world.tilemap?.clearBarricades();
-    gameState.setWallMode(false);
+    this.world.tilemap?.clearRamparts();
     this.rift?.destroy();
     this.rift = null;
     gameState.clearRift();

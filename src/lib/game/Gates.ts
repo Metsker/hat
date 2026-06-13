@@ -57,6 +57,7 @@ export class Gates {
   private lightTexture: Texture;
   private gates: Gate[];
   private cursor: number; // round-robin index for spawn handout
+  private flareMs = 0; // ms left in a wave-summon flare (gates surge bright)
 
   constructor(app: Application, world: World) {
     this.app = app;
@@ -206,16 +207,24 @@ export class Gates {
     return { x: g.cx, y: g.cy }; // gate centre is clearance-checked at placement
   }
 
+  /** Surge every gate bright for a moment - feedback that a wave was summoned. */
+  flare() {
+    this.flareMs = 620;
+  }
+
   /** Breathe the portals and park each off-screen gate's arrow on the viewport rim. */
   update(dtMS: number) {
     const cam = this.world.camera.position;
     const sc = this.app.screen;
+    if (this.flareMs > 0) this.flareMs = Math.max(0, this.flareMs - dtMS);
+    const flare = this.flareMs > 0 ? this.flareMs / 620 : 0; // 1 -> 0 over the surge
     for (const g of this.gates) {
       g.light.update(dtMS);
       g.phase += dtMS;
       const pulse = 0.5 + 0.5 * Math.sin(g.phase * 0.004);
-      g.disc.alpha = 0.18 + 0.22 * pulse;
+      g.disc.alpha = 0.18 + 0.22 * pulse + 0.5 * flare;
       g.ring.alpha = 0.8 + 0.2 * pulse;
+      g.container.scale.set(1 + 0.18 * flare);
       this.layoutPointer(g, cam.x, cam.y, sc.width, sc.height, pulse);
     }
   }
@@ -227,8 +236,9 @@ export class Gates {
    * aimed outward. On-screen gates need no arrow - the glowing portal shows.
    */
   private layoutPointer(g: Gate, camX: number, camY: number, w: number, h: number, pulse: number) {
-    const sx = g.cx + camX;
-    const sy = g.cy + camY;
+    const z = this.world.zoom; // gate world pos -> screen accounts for camera zoom
+    const sx = g.cx * z + camX;
+    const sy = g.cy * z + camY;
     const halfW = w / 2;
     const halfH = h / 2;
     const dx = sx - halfW;

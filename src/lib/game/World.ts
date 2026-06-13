@@ -27,6 +27,14 @@ import type { Point } from '../draw/index.js';
 
 const MOVE_SPEED = 560; // world pixels per second
 
+// Mouse-wheel camera zoom. The camera containers scale around screen centre; the
+// Brush bakes this same factor into its lattice so the casting grid stays locked
+// to the tiles at any zoom. Clamped so the witch never shrinks away or fills the
+// screen.
+const ZOOM_MIN = 0.55;
+const ZOOM_MAX = 1.7;
+const ZOOM_STEP = 1.12; // multiplier per wheel notch
+
 // Ambient lighting. The dungeon floor/walls are dimmed so the glowing cast lines
 // and the additive projectile/blast FX read as the only real light sources - a
 // dark level lit by magic. These are *container tints*: they multiply down onto
@@ -87,6 +95,7 @@ export class World {
   worldY: number;
   facing: number;
   moving: boolean;
+  zoom: number; // camera scale (mouse wheel); 1 = unzoomed
   camera: Container;
   cameraFront: Container;
   ground: Container;
@@ -101,6 +110,7 @@ export class World {
   private _lightTexture: Texture;
   private _onKeyDown: (e: KeyboardEvent) => void;
   private _onKeyUp: (e: KeyboardEvent) => void;
+  private _onWheel: (e: WheelEvent) => void;
   private _tick: (ticker: Ticker) => void;
   private _resize: () => void;
 
@@ -113,6 +123,7 @@ export class World {
     this.worldY = 0;
     this.facing = 0;
     this.moving = false;
+    this.zoom = 1;
 
     // Two scrolling containers sharing one camera offset. The back holds the
     // ground; the front holds the actors and their effects. Brush slots its
@@ -166,6 +177,21 @@ export class World {
     app.ticker.add(this._tick);
     this._resize = () => this.updateCamera();
     app.renderer.on('resize', this._resize);
+
+    // Mouse wheel zooms the camera (scroll up = zoom in).
+    this._onWheel = (e) => {
+      e.preventDefault();
+      this.setZoom(this.zoom * (e.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP));
+    };
+    app.canvas.addEventListener('wheel', this._onWheel, { passive: false });
+  }
+
+  /** Set the camera zoom (clamped); rescales the scene around screen centre. */
+  setZoom(z: number) {
+    const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+    if (clamped === this.zoom) return;
+    this.zoom = clamped;
+    this.updateCamera();
   }
 
   /** Install the level: render it under the actors and start the player at its spawn. */
@@ -264,12 +290,15 @@ export class World {
     for (const light of this.decorLights) light.update(ticker.deltaMS);
   }
 
-  /** Keep the witch centred on screen and scroll the world behind her. */
+  /** Keep the witch centred on screen and scroll the world behind her (scaled by zoom). */
   updateCamera() {
     const { width, height } = this.app.screen;
+    const z = this.zoom;
     this.player.sprite.position.set(this.worldX, this.worldY);
     this.playerLight.container.position.set(this.worldX, this.worldY); // the light rides with her
-    this.camera.position.set(width / 2 - this.worldX, height / 2 - this.worldY);
+    this.camera.scale.set(z);
+    this.cameraFront.scale.set(z);
+    this.camera.position.set(width / 2 - this.worldX * z, height / 2 - this.worldY * z);
     this.cameraFront.position.copyFrom(this.camera.position); // front scrolls in lockstep
   }
 
@@ -278,6 +307,7 @@ export class World {
     this.app.renderer.off('resize', this._resize);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
+    this.app.canvas.removeEventListener('wheel', this._onWheel);
     this.camera.destroy({ children: true });
     this.cameraFront.destroy({ children: true }); // destroys the light containers, not their shared texture
     this._lightTexture.destroy(true); // free the baked light texture every light shared
