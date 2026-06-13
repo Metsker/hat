@@ -29,10 +29,10 @@ const MOVE_SPEED = 560; // world pixels per second
 
 // Mouse-wheel camera zoom. The camera containers scale around screen centre; the
 // Brush bakes this same factor into its lattice so the casting grid stays locked
-// to the tiles at any zoom. Clamped so the witch never shrinks away or fills the
-// screen.
-const ZOOM_MIN = 0.55;
-const ZOOM_MAX = 1.7;
+// to the tiles at any zoom. The default (1) is the closest view - the wheel only
+// zooms OUT to take in more of the arena, never closer than default.
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 1; // default = closest; no zooming in past it
 const ZOOM_STEP = 1.12; // multiplier per wheel notch
 
 // Ambient lighting. The dungeon floor/walls are dimmed so the glowing cast lines
