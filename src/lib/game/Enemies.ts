@@ -120,6 +120,12 @@ export class Enemies {
     this._flowAgeMs = Infinity;
   }
 
+  /** Force the flow field to recompute next frame (e.g. after a barricade changes the maze). */
+  invalidateFlow() {
+    this._flowTargetTile = -1;
+    this._flowAgeMs = Infinity;
+  }
+
   // --- spawning ------------------------------------------------------------
 
   /** Difficulty knobs at the current run time. */

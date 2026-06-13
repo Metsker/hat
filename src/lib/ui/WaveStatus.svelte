@@ -27,6 +27,9 @@
       {gameState.wave > 0 ? 'for the next wave' : 'to begin'}
     </div>
   {/if}
+  <div class="build" class:on={gameState.wallMode}>
+    {#if gameState.wallMode}<span class="count">Building walls</span> - draw to wall, B to stop{:else}Press <span class="count">B</span> to build walls{/if}
+  </div>
 </div>
 
 <style>
@@ -72,6 +75,15 @@
     color: #ff8a96;
     text-shadow: 0 0 10px #ff5d6c88;
     animation: rift-pulse 0.9s ease-in-out infinite;
+  }
+  .build {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: #8a8070;
+  }
+  .build.on {
+    color: #e7c79a;
+    text-shadow: 0 0 8px #d9a86a66;
   }
   @keyframes rift-pulse {
     0%,

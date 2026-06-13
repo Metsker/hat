@@ -100,7 +100,13 @@ export class Waves {
     if (this.brush) this.brush.onCast = () => this.onPlayerCast(); // first spell summons the wave
     this.enemies.spawning = false; // we drive spawns, not the endless ramp
     this.enemies.playerDeathEndsRun = false; // the rift is the lose condition; the witch respawns
-    if (this.brush) this.brush.trapMode = true; // casts become standing traps, ink stays bound
+    if (this.brush) {
+      this.brush.trapMode = true; // casts become standing traps, ink stays bound
+      // Build mode draws barricades; forbid any that seal the rift off, and reroute
+      // the horde when the maze changes.
+      this.brush.canCarveBarricade = () => this.riftGatesConnected();
+      this.brush.onWallsChanged = () => this.enemies.invalidateFlow();
+    }
     this.gates = new Gates(app, world);
     // Clearing a wave drops a mana orb at each portal; collecting one grows capacity.
     this.pickups = new ManaPickups(app, world, () => this.brush?.addMaxMana(UPGRADE_MANA));
@@ -116,6 +122,10 @@ export class Waves {
     this.active = false; // between waves: idle until the player casts
     this.queue = [];
     this.respawnMs = RESPAWN_DELAY_MS;
+    this.world.tilemap?.clearBarricades(); // tear down last run's maze
+    this.enemies.invalidateFlow();
+    if (this.brush) this.brush.wallMode = false;
+    gameState.setWallMode(false);
     this.gates.reset();
     this.pickups.reset(); // clear any uncollected upgrade orbs
     this.brush?.resetMana(); // rewind capacity to the run's starting value
@@ -229,6 +239,21 @@ export class Waves {
     this.gates.arm(gateCount(n), { avoid });
   }
 
+  /**
+   * Whether every armed gate can still reach the rift across the walkable maze -
+   * the guard the brush calls before committing a barricade (a wall that fails it
+   * is rolled back), so the rift can never be fully walled off.
+   */
+  private riftGatesConnected(): boolean {
+    const tm = this.world.tilemap;
+    const r = this.rift;
+    if (!tm || !r) return true;
+    const t = tm.tilePx;
+    const rift = { tx: Math.floor(r.x / t), ty: Math.floor(r.y / t) };
+    const gates = this.gates.positions().map((p) => ({ tx: Math.floor(p.cx / t), ty: Math.floor(p.cy / t) }));
+    return tm.allReachableFrom(rift, gates);
+  }
+
   /** Live (not-yet-dying) enemies remaining on the field. */
   aliveCount(): number {
     let n = 0;
@@ -263,7 +288,14 @@ export class Waves {
     if (this.brush) this.brush.onCast = undefined; // drop our hook before the brush outlives us
     this.enemies.setObjective(null); // unhook the rift before it is freed
     this.enemies.playerDeathEndsRun = true; // restore the shared default for other modes
-    if (this.brush) this.brush.trapMode = false; // restore transient casts for other modes
+    if (this.brush) {
+      this.brush.trapMode = false; // restore transient casts for other modes
+      this.brush.wallMode = false;
+      this.brush.canCarveBarricade = undefined;
+      this.brush.onWallsChanged = undefined;
+    }
+    this.world.tilemap?.clearBarricades();
+    gameState.setWallMode(false);
     this.rift?.destroy();
     this.rift = null;
     gameState.clearRift();

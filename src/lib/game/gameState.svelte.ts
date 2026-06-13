@@ -26,6 +26,9 @@ function createGameState() {
   // benches her). Other modes leave both 0 and the HUD readout hidden.
   let riftIntegrity = $state(0);
   let riftMaxIntegrity = $state(0);
+  // Waves build mode: true while the brush is laying barricades (drawn ink becomes
+  // maze walls) rather than spell glyphs. Toggled with `b`.
+  let wallMode = $state(false);
   // Mana - the conserved ink budget (ADR-0002), surfaced to the player as "mana".
   // Drawing a node binds one; casting or erasing refunds it, so `mana` is the
   // headroom left to draw with, capped by `maxMana`. Only the waves mode enforces
@@ -56,6 +59,7 @@ function createGameState() {
     get waveEnemiesLeft() { return waveEnemiesLeft; },
     get riftIntegrity() { return riftIntegrity; },
     get riftMaxIntegrity() { return riftMaxIntegrity; },
+    get wallMode() { return wallMode; },
     get mana() { return mana; },
     get maxMana() { return maxMana; },
     get dungeonRoom() { return dungeonRoom; },
@@ -103,6 +107,9 @@ function createGameState() {
       riftIntegrity = 0;
       riftMaxIntegrity = 0;
     },
+    setWallMode(value: boolean) {
+      wallMode = value;
+    },
     /** Publish the ink budget (`value` available out of `max`); Brush owns the truth. */
     setMana(value: number, max?: number) {
       mana = value;
@@ -142,6 +149,7 @@ function createGameState() {
       waveEnemiesLeft = 0;
       riftIntegrity = 0;
       riftMaxIntegrity = 0;
+      wallMode = false;
       // Brush.resetMana() republishes these right after on restart (waves mode).
       mana = 0;
       maxMana = 0;

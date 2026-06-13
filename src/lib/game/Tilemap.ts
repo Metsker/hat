@@ -78,6 +78,8 @@ export class Tilemap {
   private _wallSprites: Map<number, Sprite>;
   /** tileIndex -> remaining wall hp (absent = full). */
   private _wallHp: Map<number, number>;
+  /** Player-built barricade tiles (waves maze): solid to the horde, passable to the witch. */
+  private _barricades: Set<number>;
   container: Container;
 
   /**
@@ -103,6 +105,7 @@ export class Tilemap {
     this._ramparts = new Map();
     this._wallSprites = new Map();
     this._wallHp = new Map();
+    this._barricades = new Set();
 
     this.container = new Container();
     this.buildSprites(level);
@@ -141,7 +144,7 @@ export class Tilemap {
   isWalkableTile(tx: number, ty: number): boolean {
     if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
     const i = ty * this.width + tx;
-    return this.solid[i] === 0 && !this._ramparts.has(i);
+    return this.solid[i] === 0 && !this._ramparts.has(i) && !this._barricades.has(i);
   }
 
   /** Does tile (tx, ty) currently hold an earth rampart? */
@@ -380,6 +383,9 @@ export class Tilemap {
     if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return true;
     const i = ty * this.width + tx;
     if (this.solid[i] !== 0) return true;
+    // Barricades stop the horde but let the witch walk her own maze (she sets
+    // ignorePlayerPassableRamparts; enemies don't), so she is never entombed.
+    if (this._barricades.has(i)) return !ignorePlayerPassableRamparts;
     const rampart = this._ramparts.get(i);
     if (!rampart) return false;
     if (ignorePlayerPassableRamparts && !rampart.blocksPlayer) return false;
@@ -417,6 +423,87 @@ export class Tilemap {
       }
     }
     return false;
+  }
+
+  // --- barricades (waves maze) -----------------------------------------------
+
+  /** Mark a floor tile as a player barricade (solid to the horde). Returns success. */
+  addBarricade(tx: number, ty: number): boolean {
+    if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
+    const i = ty * this.width + tx;
+    if (this.solid[i] !== 0) return false; // only on open floor (not walls/void)
+    if (this._ramparts.has(i) || this._barricades.has(i)) return false;
+    this._barricades.add(i);
+    return true;
+  }
+
+  /** Remove a barricade tile. Returns whether one was there. */
+  removeBarricade(tx: number, ty: number): boolean {
+    return this._barricades.delete(ty * this.width + tx);
+  }
+
+  hasBarricade(tx: number, ty: number): boolean {
+    if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return false;
+    return this._barricades.has(ty * this.width + tx);
+  }
+
+  barricadeCount(): number {
+    return this._barricades.size;
+  }
+
+  /** Row-major indices of every barricade tile (for the brush to render). */
+  barricadeTiles(): number[] {
+    return [...this._barricades];
+  }
+
+  clearBarricades() {
+    this._barricades.clear();
+  }
+
+  /**
+   * BFS over walkable tiles (8-way, no corner cutting - matching the enemy flow
+   * field) from `from`; returns whether every tile in `targets` is reachable.
+   * Used to forbid a barricade that would seal the rift off from a live gate.
+   */
+  allReachableFrom(from: { tx: number; ty: number }, targets: { tx: number; ty: number }[]): boolean {
+    if (!this.isWalkableTile(from.tx, from.ty)) return false;
+    const targetIdx = new Set<number>();
+    for (const t of targets) {
+      if (t.tx < 0 || t.ty < 0 || t.tx >= this.width || t.ty >= this.height) return false;
+      targetIdx.add(t.ty * this.width + t.tx);
+    }
+    if (targetIdx.size === 0) return true;
+    const W = this.width;
+    const seen = new Uint8Array(W * this.height);
+    const queue: number[] = [];
+    const start = from.ty * W + from.tx;
+    seen[start] = 1;
+    queue.push(start);
+    let found = targetIdx.has(start) ? 1 : 0;
+    if (found >= targetIdx.size) return true;
+    for (let h = 0; h < queue.length; h += 1) {
+      const cur = queue[h];
+      const cx = cur % W;
+      const cy = (cur / W) | 0;
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (!dx && !dy) continue;
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (!this.isWalkableTile(nx, ny)) continue;
+          if (dx && dy && (!this.isWalkableTile(cx + dx, cy) || !this.isWalkableTile(cx, cy + dy))) continue;
+          const ni = ny * W + nx;
+          if (seen[ni]) continue;
+          seen[ni] = 1;
+          if (targetIdx.has(ni)) {
+            found += 1;
+            if (found >= targetIdx.size) return true;
+          }
+          queue.push(ni);
+        }
+      }
+    }
+    return found >= targetIdx.size;
   }
 
   destroy() {

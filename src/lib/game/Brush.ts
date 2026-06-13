@@ -33,7 +33,7 @@ interface BrushOptions {
 }
 
 /** The ink layers a dirty flag can mark for the next render pass. */
-type DirtyLayer = 'grid' | 'strokes' | 'casts';
+type DirtyLayer = 'grid' | 'strokes' | 'casts' | 'walls';
 type ManaMode = 'total' | 'shape';
 
 /**
@@ -135,6 +135,12 @@ const CONNECT_FEEDBACK_COLOR = 0x86e6bd;
 const WRAP_BURST_MOD = 'wrapBurst';
 const WRAP_BURST_NODES_PER_FRAME = 1; // spread hidden full-ring cast work across frames
 
+// Barricades (waves maze): drawn ink that becomes a wall tile, solid to the
+// horde but passable to the witch. Rendered as a filled tile block in a stony
+// amber so it reads as player-built, distinct from the brighter spell ink.
+const WALL_COLOR = 0xd9a86a; // stony amber rim/glow of a barricade block
+const WALL_FILL = 0x4a3a26; // dark earthen core
+
 const ERASE_RADIUS = 30; // px; RMB eraser reach - removes the single node it touches
 const EDGE_ERASE_RADIUS = 16; // px; how near a link the eraser cuts it (when off any node)
 const ERASE_MIN_MOVE = 4; // px; resample distance while dragging the eraser
@@ -218,6 +224,20 @@ export class Brush {
   world: World | null;
   castHandler: CastHandler;
   /**
+   * Waves "build walls" mode: while on, a left-drag lays barricade tiles (drawn
+   * ink that becomes maze walls, solid to the horde) instead of spell ink.
+   * Toggled with `b`; off everywhere but waves.
+   */
+  wallMode: boolean;
+  /**
+   * Optional guard the waves director installs: returns whether the current
+   * barricade set still leaves every gate a path to the rift. A barricade that
+   * fails it is rolled back, so the rift can never be fully walled off.
+   */
+  canCarveBarricade?: () => boolean;
+  /** Called after barricades change, so the director can reroute the flow field. */
+  onWallsChanged?: () => void;
+  /**
    * Pixel position of grid node (0,0). It tracks the camera (plus a half-tile
    * offset, so nodes centre on tiles) and thus lives in world space.
    */
@@ -256,9 +276,11 @@ export class Brush {
    * Off everywhere else, so survivors/dungeon/playground keep transient casts.
    */
   trapMode: boolean;
-  private _dirty: { grid: boolean; strokes: boolean; casts: boolean };
+  private _dirty: { grid: boolean; strokes: boolean; casts: boolean; walls: boolean };
   layer: Container;
   grid: Graphics;
+  glowWalls: Graphics;
+  walls: Graphics;
   glowCast: Graphics;
   glowInk: Graphics;
   castLinks: Graphics;
@@ -304,12 +326,18 @@ export class Brush {
     this.manaStart = 0;
     this.maxMana = 0;
     this.trapMode = false; // waves turns this on so casts become standing traps
+    this.wallMode = false; // waves "build walls" toggle (`b`)
 
     // Dirty flags: which layers need a redraw on the next render pass.
-    this._dirty = { grid: true, strokes: false, casts: false };
+    this._dirty = { grid: true, strokes: false, casts: false, walls: false };
 
     this.layer = new Container();
     this.grid = new Graphics(); // persistent lattice lines + unlit dots
+    // Barricade blocks (waves maze) + their additive bloom, drawn just above the
+    // grid so the pending ink and casting seals sit on top of them.
+    this.glowWalls = new Graphics();
+    this.glowWalls.blendMode = 'add';
+    this.walls = new Graphics();
     // Additive bloom, drawn under the crisp ink so each sharp line sits on its own
     // halo. The layer renders between the (dimmed) floor and the actors, so this
     // 'add' blend lights up the dark tiles beneath the lines and casting seals.
@@ -323,6 +351,8 @@ export class Brush {
     this.litNodes = new Graphics(); // pending composition's visited dots, on top
     this.layer.addChild(
       this.grid,
+      this.glowWalls,
+      this.walls,
       this.glowCast,
       this.glowInk,
       this.castLinks,
@@ -381,7 +411,7 @@ export class Brush {
       const o = this.fxOrigin();
       this.castFx.position.set(o.x, o.y);
       this.cursorPos = { x: this.app.screen.width / 2, y: this.app.screen.height / 2 };
-      this.markDirty('grid', 'strokes', 'casts');
+      this.markDirty('grid', 'strokes', 'casts', 'walls');
     };
     app.renderer.on('resize', this._onResize);
 
@@ -438,6 +468,10 @@ export class Brush {
       this._dirty.casts = false;
       this.drawCasts();
     }
+    if (this._dirty.walls) {
+      this._dirty.walls = false;
+      this.drawWalls();
+    }
   }
 
   /** Track the camera so the lattice stays fixed in world space; redraw on move. */
@@ -453,7 +487,8 @@ export class Brush {
     // continues across the nodes that scroll past it while running - not only on the
     // pointer events the browser happens to fire.
     if (this.drawing && this.cursorPos) {
-      this.appendSample(this.cursorPos.x, this.cursorPos.y);
+      if (this.wallMode) this.placeWallAt(this.cursorPos.x, this.cursorPos.y);
+      else this.appendSample(this.cursorPos.x, this.cursorPos.y);
     } else if (this.erasing && this.cursorPos) {
       if (this.erasePointAt(this.cursorPos.x, this.cursorPos.y)) {
         this.lastErase = { ...this.cursorPos };
@@ -461,7 +496,7 @@ export class Brush {
       }
     }
 
-    this.markDirty('grid', 'strokes', 'casts');
+    this.markDirty('grid', 'strokes', 'casts', 'walls');
   }
 
   get spacing() {
@@ -648,6 +683,50 @@ export class Brush {
   }
 
   /**
+   * Build mode: turn the tile under (x, y) into a barricade - a maze wall solid
+   * to the horde but passable to the witch. Snaps to the lattice (node (c,r) =
+   * tile (c,r)); refuses non-floor, casting-seal footprints, an empty ink budget,
+   * and (via canCarveBarricade) any placement that would seal the rift off.
+   * Returns whether a wall was laid.
+   */
+  private placeWallAt(x: number, y: number): boolean {
+    const tm = this.world?.tilemap;
+    if (!tm) return false;
+    const p = this.worldPoint(x, y);
+    const { c, r, position } = snapToGrid(p, WORLD_ORIGIN, this.spacing);
+    if (Math.hypot(p.x - position.x, p.y - position.y) > CONFIG.grid.snapRadiusPx) return false;
+    const node = { c, r };
+    if (tm.hasBarricade(c, r)) return false; // already a wall here
+    if (!this.nodeOnFloor(node)) return false; // only on open floor (not walls/void)
+    if (this.barrages.length && this.isBlocked(node)) return false; // not over a casting seal
+    if (this.manaLimited && this.boundNodeCount() >= this.maxMana) return false; // out of ink
+    if (!tm.addBarricade(c, r)) return false;
+    // Roll back any wall that would cut the last path from a gate to the rift.
+    if (this.canCarveBarricade && !this.canCarveBarricade()) {
+      tm.removeBarricade(c, r);
+      return false;
+    }
+    this.onWallsChanged?.(); // reroute the flow field around the new wall
+    this.markDirty('walls');
+    this.publishMana();
+    return true;
+  }
+
+  /** Erase the barricade tile under (x, y), refunding its ink. Returns success. */
+  private eraseBarricadeAt(x: number, y: number): boolean {
+    const tm = this.world?.tilemap;
+    if (!tm) return false;
+    const p = this.worldPoint(x, y);
+    const c = Math.round(p.x / this.spacing);
+    const r = Math.round(p.y / this.spacing);
+    if (!tm.removeBarricade(c, r)) return false;
+    this.onWallsChanged?.();
+    this.markDirty('walls');
+    this.publishMana();
+    return true;
+  }
+
+  /**
    * Turn the mana budget on for this run (waves mode). Each drawn node binds one
    * mana; sealing or erasing the shape refunds it. `start` is the starting
    * capacity, rewound to on restart; portal upgrades grow it via addMaxMana.
@@ -685,7 +764,9 @@ export class Brush {
     for (const stroke of this.strokes) for (const n of stroke) seen.add(`${n.c},${n.r}`);
     for (const n of this.visited) seen.add(`${n.c},${n.r}`);
     for (const n of this.trapNodes()) seen.add(`${n.c},${n.r}`);
-    return seen.size;
+    // Barricades bind ink too (waves): each maze-wall tile spends one, reclaimed on erase.
+    const walls = this.trapMode ? this.world?.tilemap?.barricadeCount() ?? 0 : 0;
+    return seen.size + walls;
   }
 
   /** Distinct grid nodes held by standing traps (persistent barrages); empty otherwise. */
@@ -742,6 +823,12 @@ export class Brush {
     this.drawing = true;
     this.visited = [];
     this.tip = null;
+    if (this.wallMode) {
+      // Build walls: lay barricade tiles along the drag, no spell ink.
+      this.placeWallAt(x, y);
+      this.markDirty('grid', 'walls');
+      return;
+    }
     this.world?.player.setCasting('draw'); // the witch channels while drawing
     this.appendSample(x, y); // snaps to nearest cell, off casting seals
     this.markDirty('grid', 'strokes');
@@ -751,6 +838,11 @@ export class Brush {
     const { x, y } = e.global;
     this.cursorPos = { x, y };
     if (this.drawing) {
+      if (this.wallMode) {
+        this.placeWallAt(x, y);
+        this.markDirty('grid', 'walls');
+        return;
+      }
       this.appendSample(x, y);
       this.markDirty('grid', 'strokes');
       return;
@@ -774,6 +866,12 @@ export class Brush {
   }
 
   onUp() {
+    if (this.drawing && this.wallMode) {
+      // Wall drag: barricades were laid live during the drag; nothing to commit.
+      this.drawing = false;
+      this.tip = null;
+      return;
+    }
     if (this.drawing) {
       this.drawing = false;
       this.tip = null;
@@ -845,6 +943,7 @@ export class Brush {
    */
   erasePointAt(x: number, y: number): boolean {
     if (this.eraseTrapAt(x, y)) return true; // a standing trap takes precedence over pending ink
+    if (this.eraseBarricadeAt(x, y)) return true; // then a barricade tile
     if (this.eraseAt(x, y)) return true;
     return this.eraseEdgeAt(x, y);
   }
@@ -931,6 +1030,12 @@ export class Brush {
     if (e.key === 'c' || e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
       this.clearAll();
+    } else if (e.key === 'b' || e.key === 'B') {
+      // Toggle wall-building (waves only; harmless elsewhere - placeWallAt needs a tilemap).
+      e.preventDefault();
+      this.wallMode = !this.wallMode;
+      gameState.setWallMode(this.wallMode);
+      this.markDirty('grid');
     }
   }
 
@@ -1568,6 +1673,29 @@ export class Brush {
     }
   }
 
+  /** Draw every barricade tile as a stony block (waves maze), in the brush ink layer. */
+  drawWalls() {
+    const g = this.walls;
+    const glow = this.glowWalls;
+    g.clear();
+    glow.clear();
+    const tm = this.world?.tilemap;
+    if (!tm || tm.barricadeCount() === 0) return;
+    const inset = this.spacing * 0.42; // half-extent of the block within its tile
+    const W = tm.width;
+    for (const idx of tm.barricadeTiles()) {
+      const tx = idx % W;
+      const ty = (idx / W) | 0;
+      const p = this.nodePx(tx, ty); // tile centre, screen space
+      glow
+        .roundRect(p.x - inset * 1.2, p.y - inset * 1.2, inset * 2.4, inset * 2.4, 7)
+        .fill({ color: WALL_COLOR, alpha: 0.12 });
+      g.roundRect(p.x - inset, p.y - inset, inset * 2, inset * 2, 6)
+        .fill({ color: WALL_FILL, alpha: 0.66 })
+        .stroke({ width: 3, color: WALL_COLOR, alpha: 0.92 });
+    }
+  }
+
   /** Stop all casting seals and clear their display (does not touch the pending draw). */
   cancelAllCasts() {
     this.barrages = [];
@@ -1595,10 +1723,14 @@ export class Brush {
   /** Clear the pending composition and abort any casting seals; the grid stays. */
   clearAll() {
     this.cancelAllCasts(); // 'c'/Delete also aborts seals mid-cast
+    if (this.world?.tilemap?.barricadeCount()) {
+      this.world.tilemap.clearBarricades(); // and tears down the maze
+      this.onWallsChanged?.();
+    }
     this.strokes = [];
     this.tip = null;
     this.visited = [];
-    this.markDirty('grid', 'strokes'); // drawn nodes are gone; reveal collapses back to the cursor
+    this.markDirty('grid', 'strokes', 'walls'); // drawn nodes are gone; reveal collapses back to the cursor
     this.onSpell?.({ ast: null, ir: null, cast: false });
   }
 
