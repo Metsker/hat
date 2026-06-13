@@ -864,11 +864,12 @@ export class Brush {
 
   /**
    * In trap mode, remove the standing trap whose ink the eraser touches and free
-   * its bound mana (the only way to reclaim a trap's ink, ADR-0005). Returns
-   * whether a trap was removed.
+   * its bound mana. Locked while a wave is on the field: armed spells can't be
+   * torn down mid-wave - the layout is only editable between waves (when traps
+   * have deactivated back into erasable ink). Returns whether a trap was removed.
    */
   private eraseTrapAt(x: number, y: number): boolean {
-    if (!this.trapMode) return false;
+    if (!this.trapMode || gameState.waveActive) return false;
     for (let i = 0; i < this.barrages.length; i += 1) {
       const b = this.barrages[i];
       if (!b.persistent) continue;
