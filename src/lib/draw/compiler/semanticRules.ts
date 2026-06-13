@@ -158,6 +158,26 @@ export function combineSignDirection(signs: GlyphSign[]): SurfaceDirection {
   };
 }
 
+/**
+ * The distinct per-sign aim directions (normalized), so the game can CYCLE shots
+ * between several direction signs instead of summing them into one
+ * ({@link combineSignDirection}). Signs that carry no direction (directionMode
+ * "none") are dropped; near-duplicate aims (within ~10 deg) are merged so two
+ * signs pointing the same way don't double up. Order follows the signs.
+ */
+export function signAimVectors(signs: GlyphSign[]): Point[] {
+  const out: Point[] = [];
+  for (const sign of signs) {
+    const d = signDirection(sign);
+    const magnitude = Math.hypot(d.x, d.y);
+    if (magnitude < SIGN_INFLUENCE_TUNING.minimumDirectionMagnitude) continue;
+    const v = { x: d.x / magnitude, y: d.y / magnitude };
+    if (out.some((o) => o.x * v.x + o.y * v.y > 0.985)) continue; // ~10 deg -> same aim
+    out.push(v);
+  }
+  return out;
+}
+
 export function aggregateSemanticDeltas(signs: GlyphSign[]): SemanticDeltaTotals {
   return signs.reduce<SemanticDeltaTotals>(
     (sum, sign) => {

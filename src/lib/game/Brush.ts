@@ -51,7 +51,7 @@ interface Barrage {
   holdElapsed: number; // time the completed ring has lingered, then faded
   centroid: Point; // wrap centre, cast-FX local
   origin: Point; // emitter (sigil), cast-FX local
-  aim: Point;
+  aims: Point[]; // per-sign aim vectors (normalized); successive bolts cycle through them
   directed: boolean;
   ir: SpellIR;
   color: number;
@@ -69,6 +69,7 @@ interface FireNodeOptions {
   completionDelayMs?: number;
   resolveEffect?: boolean;
   showNodeSpark?: boolean;
+  aimIndex?: number; // which of the barrage's aims this bolt uses (cycles through them)
 }
 
 const INK_COLOR = 0xffb74d; // amber - lit nodes + links
@@ -1300,7 +1301,19 @@ export class Brush {
    */
   startBarrage(glyphAST: GlyphAST, ir: SpellIR, group: SealedGroup) {
     const wrapNodes = this.uniqueNodes(group.wrap);
-    const aim = { x: ir?.direction?.x ?? 0, y: ir?.direction?.y ?? 0 };
+    // One aim per direction sign (normalized); successive bolts cycle through them,
+    // so left + right signs alternate left/right shots instead of cancelling. Falls
+    // back to the aggregate direction if the compiler gave no per-sign list.
+    const aims = (ir.directions ?? []).map((d) => {
+      const m = Math.hypot(d.x, d.y) || 1;
+      return { x: d.x / m, y: d.y / m };
+    });
+    if (aims.length === 0) {
+      const dx = ir?.direction?.x ?? 0;
+      const dy = ir?.direction?.y ?? 0;
+      const m = Math.hypot(dx, dy);
+      if (m >= 1e-3) aims.push({ x: dx / m, y: dy / m });
+    }
     const wholeWrap = (ir.mods?.[WRAP_BURST_MOD] ?? 0) > 0;
     // A standing trap beats faster than a one-shot cast (it is a turret, not a
     // single discharge); both honour the spell's hasten/slow signs.
@@ -1322,8 +1335,8 @@ export class Brush {
       // from - and stays pinned to - its spot in the world as the player runs.
       centroid: this.fxLocal(this.centroidPx(wrapNodes)),
       origin: this.fxLocal(glyphAST.primarySigil?.center ?? glyphAST.ring?.center ?? this.anchor),
-      aim,
-      directed: Math.hypot(aim.x, aim.y) >= 1e-3,
+      aims,
+      directed: aims.length > 0,
       ir,
       color: ELEMENT_COLORS[ir.element ?? 'fire'],
       radius: PROJECTILE_RADIUS * (ir.effectScale ?? 1),
@@ -1353,7 +1366,8 @@ export class Brush {
           // end-of-cast terrain cleanup, or an earth wall would drop every volley.
           completesCast: !b.persistent && !b.wholeWrap && b.fired === b.wrapNodes.length - 1,
           resolveEffect: !b.wholeWrap,
-          showNodeSpark: true
+          showNodeSpark: true,
+          aimIndex: b.fired // cycle the aim per bolt
         });
         b.fired += 1;
         changed = true;
@@ -1367,7 +1381,8 @@ export class Brush {
             completesCast,
             completionDelayMs,
             resolveEffect: true,
-            showNodeSpark: false
+            showNodeSpark: false,
+            aimIndex: b.resolved // cycle the aim per bolt
           });
           b.resolved += 1;
           changed = true;
@@ -1419,10 +1434,11 @@ export class Brush {
   fireNode(
     b: Barrage,
     node: GridNode,
-    { completesCast, completionDelayMs = 0, resolveEffect = true, showNodeSpark = true }: FireNodeOptions
+    { completesCast, completionDelayMs = 0, resolveEffect = true, showNodeSpark = true, aimIndex = 0 }: FireNodeOptions
   ) {
     const at = this.fxLocal(this.nodePx(node.c, node.r)); // node's spot in the cast-FX frame
-    const mag = Math.hypot(b.aim.x, b.aim.y) || 1;
+    // Cycle through the per-sign aims so successive bolts alternate between them.
+    const aim = b.aims.length ? b.aims[aimIndex % b.aims.length] : { x: 0, y: 0 };
     const unit: CastUnit = {
       directed: b.directed,
       castId: b.id,
@@ -1436,7 +1452,7 @@ export class Brush {
       // Undirected damage emanates from the sigil itself, not the wrap: every
       // unit detonates on the sigil centre, so the wrap ring is just animation.
       inside: { x: b.origin.x, y: b.origin.y },
-      aim: { x: b.aim.x / mag, y: b.aim.y / mag },
+      aim: { x: aim.x, y: aim.y },
       ir: b.ir,
       element: b.ir?.element ?? 'fire',
       color: b.color,

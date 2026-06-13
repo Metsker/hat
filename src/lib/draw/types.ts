@@ -241,6 +241,12 @@ export interface SpellIR {
   primaryManifestation: string;
   manifestations: Record<string, Manifestation>;
   direction: SpellDirection;
+  /**
+   * The distinct per-sign aim vectors (normalized, surface-plane), so several
+   * direction signs cycle shots between them instead of summing into one
+   * `direction` (left + right alternates left/right shots). Empty = undirected.
+   */
+  directions: Point[];
   directionCoherence: number;
   castIntervalScale: number;
   mods: Record<string, number>;

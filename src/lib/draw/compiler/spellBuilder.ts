@@ -4,6 +4,7 @@ import {
   aggregateManifestations,
   aggregateSemanticDeltas,
   combineSignDirection,
+  signAimVectors,
   signInfluence
 } from "./semanticRules.js";
 import { directionFromSurfaceVector } from "./spellDirection.js";
@@ -58,6 +59,7 @@ function invalidSpell(status: string, glyphAST: Partial<GlyphAST>, warnings: str
     primaryManifestation: "none",
     manifestations: {},
     direction: { x: 0, y: 0, z: 1, xTiltDeg: 0, yTiltDeg: 0, tiltFromZDeg: 0 },
+    directions: [],
     directionCoherence: 0,
     castIntervalScale: 1,
     mods: {},
@@ -222,6 +224,9 @@ export function compileSpell({ glyphAST, config }: CompileInput): SpellIR {
   );
   const duration = calculateSpellDuration({ primarySemantic, deltas, quality, neatness });
   const direction = directionFromSurfaceVector(surfaceDirection, force);
+  // The distinct per-sign aims, so the game cycles shots between multiple
+  // direction signs instead of only using the summed `direction`.
+  const directions = signAimVectors(signs);
   const gravity = calculateSpellGravity(manifestationInfluence);
 
   return {
@@ -238,6 +243,7 @@ export function compileSpell({ glyphAST, config }: CompileInput): SpellIR {
     primaryManifestation,
     manifestations,
     direction,
+    directions,
     directionCoherence,
     castIntervalScale,
     mods,
