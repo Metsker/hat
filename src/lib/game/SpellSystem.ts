@@ -96,6 +96,10 @@ const ECHO_GAP_MS = 380;
 const ORBIT_RADIUS = 184; // px around the witch
 const ORBIT_SPEED = 2.6; // rad/s
 const ORBIT_HIT_COOLDOWN_MS = 450; // per-enemy re-hit window per mote
+// Combo enabler: a slowed enemy takes more damage, so a slow trap (water) feeding
+// a damage trap (fire/bolt) - the classic OMD tar-then-burn - pays off. Applies
+// everywhere, but it is the waves maze where slow zones and damage lanes overlap.
+const SLOWED_DAMAGE_BONUS = 1.35;
 
 export class SpellSystem {
   app: Application;
@@ -187,7 +191,10 @@ export class SpellSystem {
 
   /** Damage one enemy, with the run's kill bookkeeping. Returns true on kill. */
   damageEnemy(enemy: Enemy, amount: number, dirX: number, dirY: number, knockback: number): boolean {
-    const killed = enemy.takeDamage(amount, dirX, dirY, knockback);
+    // A slowed enemy is more vulnerable - the slow-then-hit trap combo.
+    const slowed = enemy.slowUntil > this.enemies.elapsedMs;
+    const dealt = slowed ? Math.max(1, Math.round(amount * SLOWED_DAMAGE_BONUS)) : amount;
+    const killed = enemy.takeDamage(dealt, dirX, dirY, knockback);
     if (killed) gameState.addKill();
     return killed;
   }

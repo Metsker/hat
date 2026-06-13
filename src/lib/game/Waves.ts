@@ -52,6 +52,11 @@ const RESPAWN_DELAY_MS = 3200; // time benched after the witch falls
 const RESPAWN_GRACE_MS = 1400; // invulnerability granted on respawn
 const RIFT_GATE_CLEARANCE_TILES = 5; // keep gates this far off the rift
 
+// Economy: kills trickle capacity back so thinning the horde funds mid-wave
+// network growth (a few more trap/wall nodes). The wave-clear orbs remain the
+// bigger, between-wave reward; this just rewards active defending.
+const KILLS_PER_MANA = 8; // kills per +1 capacity
+
 /** How many gates open for wave `n`: one at wave 1, one more each wave, capped. */
 function gateCount(n: number): number {
   return Math.min(MAX_GATES, n);
@@ -83,6 +88,8 @@ export class Waves {
   private queue: EnemyKind[] = []; // the active wave's roster, still waiting to stream in
   private streamMs = 0; // time left until the next gate spawn beat
   private respawnMs = RESPAWN_DELAY_MS; // counts down while the witch is down, then revives her
+  private _lastKills = 0; // kill count at the last trickle check
+  private _killCredit = 0; // kills banked toward the next +1 capacity
   private _tick: (ticker: Ticker) => void;
 
   /**
@@ -122,6 +129,8 @@ export class Waves {
     this.active = false; // between waves: idle until the player casts
     this.queue = [];
     this.respawnMs = RESPAWN_DELAY_MS;
+    this._lastKills = gameState.kills; // App resets gameState before us, so this rebaselines to 0
+    this._killCredit = 0;
     this.world.tilemap?.clearBarricades(); // tear down last run's maze
     this.enemies.invalidateFlow();
     if (this.brush) this.brush.wallMode = false;
@@ -159,6 +168,18 @@ export class Waves {
     gameState.setGameOver(true);
   }
 
+  /** Bank kills since the last check and grant +1 capacity per KILLS_PER_MANA. */
+  private accrueKillMana() {
+    const kills = gameState.kills;
+    if (kills <= this._lastKills) return;
+    this._killCredit += kills - this._lastKills;
+    this._lastKills = kills;
+    while (this._killCredit >= KILLS_PER_MANA) {
+      this._killCredit -= KILLS_PER_MANA;
+      this.brush?.addMaxMana(1);
+    }
+  }
+
   /** Revive the downed witch at the rift with a brief grace window. */
   private respawn() {
     const r = this.rift;
@@ -179,6 +200,8 @@ export class Waves {
     this.pickups.update(dtMS); // animate orbs + collect any the witch reaches
     this.rift?.update(dtMS); // pulse + dim the rift to its integrity
     if (gameState.gameOver) return; // the rift fell; the run is over
+
+    this.accrueKillMana(); // kills trickle capacity back for mid-wave growth
 
     // A fallen witch is benched, not beaten: count down her respawn while the
     // wave carries on (enemies keep streaming and leaking to the rift meanwhile).

@@ -30,6 +30,7 @@ const BASE_COLOR = 0x120f1f; // the dark mouth behind the glow
 const LIGHT_RADIUS = 360; // px; a broad pool so the rift lights the ground it sits on
 const LIGHT_INTENSITY = 1.05; // brightness at full integrity (scaled down as it falls)
 const DANGER_FRAC = 0.34; // integrity fraction below which the rift reads as "failing"
+const LEAK_FLASH_MS = 440; // a red shock ring expands from the rift on each leak
 
 export interface RiftOptions {
   integrity: number;
@@ -45,10 +46,12 @@ export class Rift {
   private light: LayeredLight;
   private disc: Graphics; // additive inner glow, tinted
   private arc: Graphics; // integrity arc
+  private flash: Graphics; // red shock ring on a leak
   private onLeak: (enemy: Enemy) => void;
   private onBreak: () => void;
   private pulse = 0;
   private scaleT = 1; // current scale, eased back to 1 after a leak punch
+  private flashT = 0; // ms left in the current leak flash
   private broken = false;
 
   constructor(app: Application, world: World, at: Point, opts: RiftOptions) {
@@ -82,9 +85,12 @@ export class Rift {
     rim.tint = RING_COLOR;
 
     this.arc = new Graphics();
+    this.flash = new Graphics();
+    this.flash.blendMode = 'add';
+    this.flash.visible = false;
 
-    // Back to front: glow pool, dark mouth, inner glow, stone rim, integrity arc.
-    this.container.addChild(this.light.container, base, this.disc, rim, this.arc);
+    // Back to front: glow pool, dark mouth, inner glow, stone rim, integrity arc, leak flash.
+    this.container.addChild(this.light.container, base, this.disc, rim, this.arc, this.flash);
     // Behind the actors (above the floor + lights), the slot the gates use, so the
     // witch and emerging enemies pass over the rift mouth.
     world.cameraFront.addChildAt(this.container, world.cameraFront.getChildIndex(world.entities));
@@ -124,6 +130,7 @@ export class Rift {
     this.onLeak(enemy);
     this.integrity = Math.max(0, this.integrity - 1);
     this.scaleT = 1.16; // a punch on the hit, eased back in update()
+    this.flashT = LEAK_FLASH_MS; // and a red shock ring so the leak reads
     this.redrawArc();
     gameState.setRift(this.integrity, this.maxIntegrity);
     if (this.integrity === 0) {
@@ -143,6 +150,19 @@ export class Rift {
     // Ease the leak punch back to rest.
     this.scaleT += (1 - this.scaleT) * Math.min(1, dtMS * 0.012);
     this.container.scale.set(this.scaleT);
+
+    // Leak flash: a red ring that expands and fades from the rift.
+    if (this.flashT > 0) {
+      this.flashT = Math.max(0, this.flashT - dtMS);
+      const k = this.flashT / LEAK_FLASH_MS; // 1 -> 0
+      const rr = RIFT_RADIUS * (1 + (1 - k) * 2.2);
+      this.flash.clear();
+      this.flash.circle(0, 0, rr).stroke({ width: 3 + 7 * k, color: DANGER_COLOR, alpha: 0.7 * k });
+      this.flash.visible = true;
+    } else if (this.flash.visible) {
+      this.flash.clear();
+      this.flash.visible = false;
+    }
   }
 
   private redrawArc() {
