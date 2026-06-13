@@ -191,7 +191,7 @@ const NODE_TILE_STRIDE = 1; // one node per tile - the lattice sits on every flo
  * Rendering is frame-coalesced: pointer/keyboard/camera events only mutate state
  * and raise dirty flags; one render pass per frame (ticker, LOW priority) redraws
  * just the layers whose state changed. Cast/erase visuals run on the pooled
- * sprite-based FxLayer - nothing re-records Graphics geometry per effect frame.
+ * vector FxLayer - nothing re-records Graphics geometry per effect frame.
  *
  * Casting is delegated: every fired barrage unit goes to `castHandler(unit)`.
  * The default handler plays the standalone visual effect (projectile or in-area

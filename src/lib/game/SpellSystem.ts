@@ -350,7 +350,7 @@ export class SpellSystem {
    * inside it (water puddles, consecrations). Pulsing glow visual.
    */
   zone({ x, y, radius, durationMs, color, tickMs = 280, onTick }: ZoneOpts) {
-    const glow = this.fx.sprite(this.fx.textures.glow, { tint: color });
+    const glow = this.fx.node(this.fx.contexts.glow, { tint: color });
     glow.position.set(x, y);
     glow.scale.set(this.fx.scaleFor(radius * 1.25));
     let elapsed = 0;
@@ -380,8 +380,8 @@ export class SpellSystem {
   orbital(unit: CastUnit) {
     const damage = this.damageFor(unit.ir, 0.8);
     const durationMs = Math.min(9000, Math.max(4000, (unit.ir?.duration ?? 5) * 1000));
-    const halo = this.fx.sprite(this.fx.textures.glow, { tint: unit.color });
-    const core = this.fx.sprite(this.fx.textures.core, {});
+    const halo = this.fx.node(this.fx.contexts.glow, { tint: unit.color });
+    const core = this.fx.node(this.fx.contexts.core, {});
     halo.scale.set(this.fx.scaleFor(unit.radius * 1.6));
     core.scale.set(this.fx.scaleFor(unit.radius * 0.7));
     // Start from the selected spell origin. With Origin: Wrap this fans motes

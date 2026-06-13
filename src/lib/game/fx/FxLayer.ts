@@ -1,17 +1,22 @@
-import { Application, Container, Graphics, Sprite, Texture, Ticker } from 'pixi.js';
-import type { BLEND_MODES } from 'pixi.js';
+import { Application, Container, FillGradient, Graphics, GraphicsContext } from 'pixi.js';
+import type { BLEND_MODES, Ticker } from 'pixi.js';
 
 /** A live effect: ticked once per frame, returns false when finished. */
 export interface FxEffect {
   update(dtMS: number): boolean;
 }
 
-/** The baked-once shared white textures, tinted per use. */
-interface FxTextures {
-  glow: Texture;
-  core: Texture;
-  ring: Texture;
-  beam: Texture;
+/**
+ * The shared, built-once vector contexts every effect node draws from. Each is a
+ * `GraphicsContext`: its geometry is tessellated once and reused by every
+ * `Graphics` that references it, so they batch like sprites but stay crisp at any
+ * scale (no baked raster to blur when a blast grows past its source size).
+ */
+interface FxContexts {
+  glow: GraphicsContext;
+  core: GraphicsContext;
+  ring: GraphicsContext;
+  beam: GraphicsContext;
 }
 
 /** An expanding, fading blast. */
@@ -61,35 +66,38 @@ interface BeamOpts {
 }
 
 /**
- * Pooled visual-effects layer. One ticker drives every live effect; sprites are
- * drawn from a pool and recycled, and all effect art is baked once into three
- * shared white textures (tinted per use):
+ * Pooled visual-effects layer. One ticker drives every live effect; effect nodes
+ * are drawn from a pool and recycled, and all effect art is built once into four
+ * shared vector contexts (tinted per use):
  *
- *   glow - a soft radial falloff disc (halos, trails, blasts)
+ *   glow - a soft radial-gradient disc (halos, trails, blasts)
  *   core - a hot, near-solid disc (projectile cores, flash centres)
  *   ring - a stroked circle (cast pulses, shockwaves)
+ *   beam - a soft-edged bar, stretched/rotated for flash beams
  *
- * Per frame an effect only moves/scales/fades sprites - no Graphics geometry is
+ * The art is vector, not a baked texture: each node is a lightweight `Graphics`
+ * sharing its context's tessellated geometry, so scaling it up just transforms
+ * the triangles - the edges stay sharp instead of blurring like an upscaled
+ * sprite. Per frame an effect only moves/scales/fades nodes - no geometry is
  * re-recorded - so dozens of simultaneous effects stay on the GPU fast path and
  * batch into a handful of draw calls.
  *
  * Extensible: `spawn(effect)` accepts any object with `update(dtMS) -> boolean`
  * (false = finished). The built-in helpers (burst, pulseRing, projectile) are
- * just prefab effects composed of pooled sprites; new effect types follow the
- * same shape and reuse the pool via `sprite()`/`release()`.
+ * just prefab effects composed of pooled nodes; new effect types follow the
+ * same shape and reuse the pool via `node()`/`release()`.
  */
 
-const TEX_RADIUS = 32; // px radius the white textures are baked at
-const GLOW_STEPS = 5; // alpha rings in the soft falloff
-const BEAM_TEX_W = 64; // px; baked beam bar, stretched to any length
-const BEAM_TEX_H = 16;
+const REF_R = 192; // px radius the round vector contexts are built at; effects scale down from here
+const BEAM_W = 64; // px; built beam bar (origin at its left-centre), stretched to any length
+const BEAM_H = 16;
 
 export class FxLayer {
   app: Application;
   container: Container;
   effects: FxEffect[];
-  private _pool: Map<number, Sprite[]>; // textureUid -> Sprite[]
-  private _textures: FxTextures | null;
+  private _pool: Map<number, Graphics[]>; // GraphicsContext.uid -> Graphics[]
+  private _contexts: FxContexts | null;
   private _tick: ((ticker: Ticker) => void) | null;
 
   /**
@@ -103,83 +111,101 @@ export class FxLayer {
 
     this.effects = [];
     this._pool = new Map();
-    this._textures = null;
+    this._contexts = null;
     this._tick = null;
   }
 
-  /** Baked-once shared textures (lazy: needs the renderer). */
-  get textures(): FxTextures {
-    if (this._textures) return this._textures;
-    const r = TEX_RADIUS;
+  /** Built-once shared vector contexts (lazy). All art is centred on the origin. */
+  get contexts(): FxContexts {
+    if (this._contexts) return this._contexts;
+    const r = REF_R;
 
-    const glowG = new Graphics();
-    for (let i = GLOW_STEPS; i >= 1; i -= 1) {
-      const t = i / GLOW_STEPS;
-      glowG.circle(r, r, r * t).fill({ color: 0xffffff, alpha: 0.16 + 0.1 * (1 - t) });
-    }
-    const coreG = new Graphics();
-    coreG.circle(r, r, r).fill({ color: 0xffffff, alpha: 0.35 });
-    coreG.circle(r, r, r * 0.72).fill({ color: 0xffffff, alpha: 1 });
+    // Soft radial bloom: a single circle filled with a white->transparent radial
+    // gradient. Smooth (no stepped rings) and crisp at any scale.
+    const glowGrad = new FillGradient({
+      type: 'radial',
+      center: { x: 0.5, y: 0.5 },
+      innerRadius: 0,
+      outerCenter: { x: 0.5, y: 0.5 },
+      outerRadius: 0.5,
+      colorStops: [
+        { offset: 0, color: 'rgba(255,255,255,1)' },
+        { offset: 0.45, color: 'rgba(255,255,255,0.45)' },
+        { offset: 1, color: 'rgba(255,255,255,0)' }
+      ],
+      textureSpace: 'local'
+    });
+    const glow = new GraphicsContext().circle(0, 0, r).fill(glowGrad);
 
-    const ringG = new Graphics();
-    ringG.circle(r, r, r * 0.88).stroke({ width: r * 0.12, color: 0xffffff, alpha: 1 });
+    // Hot core: solid white centre with a soft gradient edge so it reads as a
+    // glowing dot, not a hard disc, even when scaled large.
+    const coreGrad = new FillGradient({
+      type: 'radial',
+      center: { x: 0.5, y: 0.5 },
+      innerRadius: 0,
+      outerCenter: { x: 0.5, y: 0.5 },
+      outerRadius: 0.5,
+      colorStops: [
+        { offset: 0, color: 'rgba(255,255,255,1)' },
+        { offset: 0.7, color: 'rgba(255,255,255,1)' },
+        { offset: 1, color: 'rgba(255,255,255,0)' }
+      ],
+      textureSpace: 'local'
+    });
+    const core = new GraphicsContext().circle(0, 0, r).fill(coreGrad);
 
-    // A horizontal bar with soft long edges - stretched/rotated for beams.
-    const beamG = new Graphics();
-    beamG.roundRect(0, 0, BEAM_TEX_W, BEAM_TEX_H, BEAM_TEX_H / 2).fill({ color: 0xffffff, alpha: 0.25 });
-    beamG
-      .roundRect(0, BEAM_TEX_H * 0.3, BEAM_TEX_W, BEAM_TEX_H * 0.4, BEAM_TEX_H * 0.2)
+    const ring = new GraphicsContext()
+      .circle(0, 0, r * 0.88)
+      .stroke({ width: r * 0.12, color: 0xffffff, alpha: 1 });
+
+    // A horizontal bar with soft long edges, origin at its left-centre so it
+    // anchors at the beam source and stretches/rotates cleanly.
+    const beam = new GraphicsContext()
+      .roundRect(0, -BEAM_H / 2, BEAM_W, BEAM_H, BEAM_H / 2)
+      .fill({ color: 0xffffff, alpha: 0.25 })
+      .roundRect(0, -BEAM_H * 0.2, BEAM_W, BEAM_H * 0.4, BEAM_H * 0.2)
       .fill({ color: 0xffffff, alpha: 0.95 });
 
-    this._textures = {
-      glow: this.app.renderer.generateTexture({ target: glowG, antialias: true }),
-      core: this.app.renderer.generateTexture({ target: coreG, antialias: true }),
-      ring: this.app.renderer.generateTexture({ target: ringG, antialias: true }),
-      beam: this.app.renderer.generateTexture({ target: beamG, antialias: true })
-    };
-    glowG.destroy();
-    coreG.destroy();
-    ringG.destroy();
-    beamG.destroy();
-    return this._textures;
+    this._contexts = { glow, core, ring, beam };
+    return this._contexts;
   }
 
-  /** A pooled sprite of one of the shared textures, centred, tinted, added to the layer. */
-  sprite(
-    texture: Texture,
+  /** A pooled vector node of one of the shared contexts, centred, tinted, added to the layer. */
+  node(
+    context: GraphicsContext,
     { tint = 0xffffff, blendMode = 'add' }: { tint?: number; blendMode?: BLEND_MODES } = {}
-  ): Sprite {
-    const pool = this._pool.get(texture.uid);
-    let s = pool?.pop();
-    if (!s) {
-      s = new Sprite(texture);
+  ): Graphics {
+    const pool = this._pool.get(context.uid);
+    let g = pool?.pop();
+    if (!g) {
+      g = new Graphics(context);
     }
-    s.anchor.set(0.5); // pool default; effects that re-anchor restore it on release
-    s.rotation = 0;
-    s.tint = tint;
-    s.blendMode = blendMode;
-    s.alpha = 1;
-    s.visible = true;
-    this.container.addChild(s);
-    return s;
+    g.scale.set(1);
+    g.rotation = 0;
+    g.tint = tint;
+    g.blendMode = blendMode;
+    g.alpha = 1;
+    g.visible = true;
+    this.container.addChild(g);
+    return g;
   }
 
-  /** Return a sprite to the pool (it is detached and hidden, never destroyed). */
-  release(sprite: Sprite) {
-    sprite.visible = false;
-    this.container.removeChild(sprite);
-    const uid = sprite.texture.uid;
+  /** Return a node to the pool (it is detached and hidden, never destroyed). */
+  release(node: Graphics) {
+    node.visible = false;
+    this.container.removeChild(node);
+    const uid = node.context.uid;
     let pool = this._pool.get(uid);
     if (!pool) {
       pool = [];
       this._pool.set(uid, pool);
     }
-    pool.push(sprite);
+    pool.push(node);
   }
 
-  /** Scale helper: sprite scale that renders the baked texture at `radiusPx`. */
+  /** Scale helper: node scale that renders the built context at `radiusPx`. */
   scaleFor(radiusPx: number): number {
-    return radiusPx / TEX_RADIUS;
+    return radiusPx / REF_R;
   }
 
   /** Register a live effect ({ update(dtMS) -> alive }); starts the shared ticker. */
@@ -208,9 +234,9 @@ export class FxLayer {
 
   /** An expanding, fading blast: tinted glow + white core + shock ring. */
   burst({ x, y, color, radius, durationMs = 260 }: BurstOpts): FxEffect {
-    const glow = this.sprite(this.textures.glow, { tint: color });
-    const core = this.sprite(this.textures.core, {});
-    const ring = this.sprite(this.textures.ring, {});
+    const glow = this.node(this.contexts.glow, { tint: color });
+    const core = this.node(this.contexts.core, {});
+    const ring = this.node(this.contexts.ring, {});
     glow.position.set(x, y);
     core.position.set(x, y);
     ring.position.set(x, y);
@@ -239,8 +265,8 @@ export class FxLayer {
 
   /** A one-shot activation ring (the wrap-sealed pulse). */
   pulseRing({ x, y, radius, color = 0xffb74d, durationMs = 480 }: PulseRingOpts): FxEffect {
-    const ring = this.sprite(this.textures.ring, { tint: 0xffe2ad });
-    const glow = this.sprite(this.textures.glow, { tint: color });
+    const ring = this.node(this.contexts.ring, { tint: 0xffe2ad });
+    const glow = this.node(this.contexts.glow, { tint: color });
     ring.position.set(x, y);
     glow.position.set(x, y);
     let elapsed = 0;
@@ -286,20 +312,20 @@ export class FxLayer {
     onDone = null,
     steer = null
   }: ProjectileOpts): FxEffect {
-    const halo = this.sprite(this.textures.glow, { tint: color });
-    const core = this.sprite(this.textures.core, {});
+    const halo = this.node(this.contexts.glow, { tint: color });
+    const core = this.node(this.contexts.core, {});
     halo.scale.set(this.scaleFor(radius * 1.9));
     core.scale.set(this.scaleFor(radius * 0.8));
-    const trail: Sprite[] = [];
+    const trail: Graphics[] = [];
     for (let i = 0; i < trailLength; i += 1) {
-      const t = this.sprite(this.textures.glow, { tint: color });
+      const t = this.node(this.contexts.glow, { tint: color });
       t.visible = false;
       trail.push(t);
     }
     let traveled = 0;
     let head = { x, y };
-    let trailHead = 0; // ring-buffer cursor: oldest sprite is overwritten next
-    const allSprites = [halo, core, ...trail];
+    let trailHead = 0; // ring-buffer cursor: oldest node is overwritten next
+    const allNodes = [halo, core, ...trail];
 
     return this.spawn({
       update: (dt) => {
@@ -332,7 +358,7 @@ export class FxLayer {
 
         const hit = onStep?.(head.x, head.y, dt) === true;
         if (hit || traveled >= distance || shouldStop?.(head.x, head.y)) {
-          for (const s of allSprites) this.release(s);
+          for (const s of allNodes) this.release(s);
           this.burst({ x: head.x, y: head.y, color, radius, durationMs: 220 });
           onDone?.(head.x, head.y, hit);
           return false;
@@ -344,15 +370,14 @@ export class FxLayer {
 
   /** An instant flash beam from (x, y) along `angle`, fading out in place. */
   beam({ x, y, angle, length, width = 18, color, durationMs = 240 }: BeamOpts): FxEffect {
-    const bar = this.sprite(this.textures.beam, { tint: color });
-    const core = this.sprite(this.textures.beam, {});
-    for (const s of [bar, core]) {
-      s.anchor.set(0, 0.5);
-      s.position.set(x, y);
-      s.rotation = angle;
+    const bar = this.node(this.contexts.beam, { tint: color });
+    const core = this.node(this.contexts.beam, {});
+    for (const g of [bar, core]) {
+      g.position.set(x, y);
+      g.rotation = angle;
     }
-    bar.scale.set(length / BEAM_TEX_W, width / BEAM_TEX_H);
-    core.scale.set(length / BEAM_TEX_W, (width * 0.45) / BEAM_TEX_H);
+    bar.scale.set(length / BEAM_W, width / BEAM_H);
+    core.scale.set(length / BEAM_W, (width * 0.45) / BEAM_H);
     let elapsed = 0;
     return this.spawn({
       update: (dt) => {
@@ -361,8 +386,6 @@ export class FxLayer {
         bar.alpha = 0.85 * (1 - k);
         core.alpha = 1 - k;
         if (k >= 1) {
-          bar.anchor.set(0.5); // restore pool defaults
-          core.anchor.set(0.5);
           this.release(bar);
           this.release(core);
           return false;
@@ -372,7 +395,7 @@ export class FxLayer {
     });
   }
 
-  /** Stop every effect and recycle its sprites on the next frame. */
+  /** Stop every effect and recycle its nodes on the next frame. */
   destroy() {
     if (this._tick) {
       this.app.ticker.remove(this._tick);
@@ -380,9 +403,9 @@ export class FxLayer {
     }
     this.effects = [];
     this.container.destroy({ children: true });
-    if (this._textures) {
-      for (const tex of Object.values(this._textures)) tex.destroy(true);
-      this._textures = null;
+    if (this._contexts) {
+      for (const ctx of Object.values(this._contexts)) ctx.destroy();
+      this._contexts = null;
     }
   }
 }
