@@ -15,3 +15,7 @@ This is a deliberate deviation from the obvious "spend mana per cast" model, and
 - Combat is throttled by **draw time**, not by ink - a big offensive glyph is "expensive" because it is slow and large, not because it drains a meter.
 - A wide gap can be **ink-gated**: it needs a longer ice bridge / bigger ring than current capacity allows, so the player must find a capacity upgrade. Knowledge gates and ink gates layer together.
 - Abandoned/failed marks tie up ink until reclaimed; erase refunds, so clearing the floor to free capacity is painless.
+
+## Amendment (2026-06-13): waves-mode traps and barricades hold their ink
+
+The "casting refunds ink" rule is the **metroidvania** rule, where a spell is a transient effect. The **waves** gamemode ([ADR-0005](./0005-waves-maze-defense.md)) instead casts **standing structures** - a sealed glyph becomes an armed **trap** and an un-sealed stroke becomes a **barricade** - that persist on the floor until removed. There, casting does **not** refund: the ink stays **bound** for as long as the trap or wall is active, and only **erasing** it reclaims the ink. The conserved-buffer model is intact (ink is still bound-then-refunded, never spent), but in waves the binding outlives the cast, so capacity caps the size of the **standing network** rather than the largest single glyph. Survivors and playground run with infinite ink and are unaffected; this exception is waves-only.

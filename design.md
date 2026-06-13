@@ -135,3 +135,30 @@ Three imported pixel-art packs under `assets/` provide the prototype's visuals (
 **Enemy_Animations_Set** (16 png) - skeleton1, skeleton2, vampire, each with idle / movement / attack / take_damage / death. Feeds the secondary combat targets (§10). Source: `enemies.aseprite`.
 
 **Effect and FX** (180 png) - VFX frame sequences in `Part 1` .. `Part 15` (numbered frames, ~4-frame runs), each driving an `AnimatedSprite`. For spell and feedback effects: the recognized-mark glow, the ring-closure cast discharge, and fire / freeze / gust impacts and ice formation. Specific clips to be identified by eye when wiring each effect. These asset-driven effects placed in the world **replace** the simulator's abstract interpretive canvas animations: Eyebrush's renderer reads `SpellIR` and plays the matching clips.
+
+## 15. Waves mode: maze defense
+
+A combat-forward **gamemode** distinct from the metroidvania core (§1), built on the same drawing/recognition pipeline. Decision and rationale: [ADR-0005](./docs/adr/0005-waves-maze-defense.md); vocabulary (rift / gate / leak / trap / barricade / wave): [CONTEXT.md](./CONTEXT.md). The model is *Orcs Must Die*: pre-funnel a horde through a kill-corridor and grind it down before it breaches the thing you defend.
+
+**The loop.** Enemies pour from scattered **gates** (spawn portals, up to six, more per wave) and path to a single fixed **rift**. Each enemy that reaches the rift is a **leak** that drains rift **integrity** by one; the run ends at zero integrity. Between waves is a free **build phase**: lay traps and barricades with no time pressure. **Casting summons** the next wave (no timer - the existing `Brush.onCast` seam); the wave is **cleared** when every enemy is dead, which drops capacity orbs at the gate positions. Then build more and summon again.
+
+**Rift.** A fixed walkable tile with an integrity counter (HUD-visible). It is the flow-field target (replacing the witch at `world.worldX/worldY`). It renders as a large `LayeredLight` that dims with integrity and goes dark on defeat - the loss is the rift going out.
+
+**Witch.** A fragile active fighter, *not* the lose condition. On death she is benched and **respawns** after a delay (drawing disabled while down), so a death costs defense time, not the run.
+
+**Traps (sealed glyphs, persistent).** A sealed cluster does not fade after firing; it becomes an armed **trap** anchored at its world position, re-firing on a cadence at enemies in local range until erased. Its ink stays **bound** while active (the waves exception to the ink rule, [ADR-0002](./docs/adr/0002-ink-conserved-buffer.md) amendment); erasing reclaims it. The element/sign vocabulary (§9) drives the trap's behavior; combos come from **placement adjacency** (slow then burn, knockback into a hazard), not wiring.
+
+**Barricades (un-sealed strokes, persistent).** An un-sealed stroke marks the tiles under it non-walkable; the flow field recomputes around it so the player **carves the maze**. Barricades bind ink like traps and are erasable. Constraint: never fully seal the rift off - reject any barricade that removes the last path from a live gate to the rift.
+
+**Economy.** Capacity (`START_MANA` 30, `+UPGRADE_MANA` 10 per wave-clear orb) caps the size of the **standing network** - trap ink plus barricade ink held at once - and grows wave over wave. An optional small per-kill mana trickle (to fund mid-wave reactions) is a tuning knob, not a commitment.
+
+**Build order (tracer-bullet slices).**
+
+1. **Win/lose frame** - rift entity + integrity counter, retarget the flow field from the witch to the rift, despawn-and-decrement on leak, witch respawn replacing the `player.dead` lose check, HUD readout. Playable on its own with traps still transient.
+2. **Standing traps** - the `Brush.ts` change: sealed group becomes a persistent, re-firing trap instead of a fading barrage; ink stays bound (stop refunding on cast); erase reclaims; an active-trap registry on the `castHandler` seam.
+3. **Barricades / maze** - un-sealed stroke blocks tiles, flow field reroutes, reject path-sealing walls; settle the wall-vs-spell draw UX here.
+4. **Feel & economy** - per-kill trickle, trap combos, rift-light dimming, enemy telegraphs, balance pass.
+
+**Tunable constants (decided in-slice, not blockers):** rift integrity count, respawn delay, trap range and cadence, barricade ink cost, gate-to-rift placement rules.
+
+**Deferred: wiring (Linking).** Connecting traps to chain or amplify them is the canon **Linking** idea (§12) - added only once leak + standing traps + barricades prove fun, so it is a strategy layer on a working loop, not the core mechanic.

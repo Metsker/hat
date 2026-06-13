@@ -52,6 +52,16 @@ The simulator is a freeform drawing sandbox. The *game* around it is Eyebrush's,
 - the **conserved ink buffer** ([ADR-0002](./adr/0002-ink-conserved-buffer.md));
 - **gates**, **inscriptions**, and the **spellbook** progression.
 
+## Gamemodes
+
+Beyond the metroidvania core, the game runs several **gamemodes** off the same drawing pipeline, selected at setup. `src/lib/game/modes.ts` is the catalogue (id, title, accent, description) and `modeSetup.ts` is the dispatcher: it builds a `ModeController` per mode against a shared `ModeContext` (`app`, `world`, `enemies`, `brush`).
+
+- **survivors** - endless horde ramp; infinite ink; the witch is the target.
+- **playground** - a single immortal dummy; infinite ink; for trying glyphs.
+- **waves** - a **maze tower-defense**: enemies leak toward a fixed **rift** the player defends with persistent **traps** and **barricades**, on a finite, upgradable ink budget. The `Waves` director owns spawning, the rift, and the leak/respawn frame. Design and rationale: [ADR-0005](./adr/0005-waves-maze-defense.md).
+
+The modes share the world, enemies, and brush; what differs is the director (waves has one; survivors/playground do not), the ink budget (waves is finite via `Brush.configureMana`; the others infinite), and the flow-field target.
+
 ## Assets
 
 The raw pixel-art packs live in `assets/` (the source of truth). Runtime art the game loads by URL is served from `public/` (Vite's static dir) and loaded with PixiJS `Assets`; tilesets render as tile `Sprite`s (or `@pixi/tilemap`) and frame sequences drive `AnimatedSprite`s. The running skeleton draws placeholders with `Graphics` so it needs no art yet. See design.md §14 for the pack inventory.
