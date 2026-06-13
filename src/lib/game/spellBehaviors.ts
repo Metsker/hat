@@ -162,33 +162,48 @@ export function registerElementBehaviors(sys: SpellSystem) {
   // --- light: searing beams / a rooting nova ----------------------------------
   sys.register('light', (unit) => {
     if (unit.directed) {
-      // Instant ray from the sigil along the aim, stopped by the first wall.
+      // A beam is instant, so "homing" (the seek sign) means it snaps its aim onto
+      // the nearest enemy rather than curving - a self-targeting laser (great on a
+      // light trap, which re-aims every volley).
+      let ax = unit.aim.x;
+      let ay = unit.aim.y;
+      if ((unit.ir?.mods?.seek ?? 0) > 0) {
+        const target = sys.nearestEnemy(unit.origin.x, unit.origin.y, unit.distance);
+        if (target) {
+          const dx = target.x - unit.origin.x;
+          const dy = target.y - unit.origin.y;
+          const m = Math.hypot(dx, dy) || 1;
+          ax = dx / m;
+          ay = dy / m;
+        }
+      }
+      // Instant ray from the sigil along the (possibly retargeted) aim, stopped by the first wall.
       const step = 28;
       let len = 0;
       let x = unit.origin.x;
       let y = unit.origin.y;
       while (len < unit.distance && !sys.hitsWall(x, y)) {
         len += step;
-        x = unit.origin.x + unit.aim.x * len;
-        y = unit.origin.y + unit.aim.y * len;
+        x = unit.origin.x + ax * len;
+        y = unit.origin.y + ay * len;
       }
       const damage = sys.damageFor(unit.ir, 1.1);
       if (sys.hitsWall(x, y)) sys.damageWalls(x, y, LIGHT_BEAM_WIDTH, damage); // sear the wall it ends on
       const hitIds = new Set();
       for (let d = 0; d <= len; d += step) {
-        const px = unit.origin.x + unit.aim.x * d;
-        const py = unit.origin.y + unit.aim.y * d;
+        const px = unit.origin.x + ax * d;
+        const py = unit.origin.y + ay * d;
         enemies.queryCircle(px, py, LIGHT_BEAM_WIDTH, (e) => {
           if (hitIds.has(e.id)) return;
           hitIds.add(e.id);
-          sys.damageEnemy(e, damage, unit.aim.x, unit.aim.y, 240);
+          sys.damageEnemy(e, damage, ax, ay, 240);
           sys.applySlow(e, 0, LIGHT_ROOT_MS / 2); // a flash-blind stagger
         });
       }
       fx.beam({
         x: unit.origin.x,
         y: unit.origin.y,
-        angle: Math.atan2(unit.aim.y, unit.aim.x),
+        angle: Math.atan2(ay, ax),
         length: len,
         width: LIGHT_BEAM_WIDTH,
         color: unit.color
