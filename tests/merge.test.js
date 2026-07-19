@@ -10,6 +10,7 @@ import {
   mergePath,
   pathsTouch,
   removeEdge,
+  removeNodes,
   traceClosesAnyOpenTrace,
   traceClosesOpenTrace,
   uniqueTraceEdges,
@@ -168,4 +169,39 @@ test("cutting an end edge drops the orphaned node", () => {
   const pieces = removeEdge(line, n(0, 0), n(1, 0));
   assert.equal(pieces.length, 1);
   assert.deepEqual(nodesOf(pieces), new Set(["1,0", "2,0"])); // lone (0,0) is gone
+});
+
+test("erasing a mid-line node breaks the shape into two, not bridging across", () => {
+  const line = [[n(0, 0), n(1, 0), n(2, 0), n(3, 0), n(4, 0)]];
+  const pieces = removeNodes(line, [n(2, 0)]);
+  assert.equal(pieces.length, 2);
+  assert.deepEqual(nodesOf(pieces), new Set(["0,0", "1,0", "3,0", "4,0"])); // erased node gone
+  // crucially, NO new 1,0-3,0 edge was forged across the hole
+  assert.deepEqual(edgeSetOf(pieces), new Set(["0,0|1,0", "3,0|4,0"]));
+});
+
+test("erasing an endpoint node just shortens the line", () => {
+  const line = [[n(0, 0), n(1, 0), n(2, 0)]];
+  const pieces = removeNodes(line, [n(0, 0)]);
+  assert.equal(pieces.length, 1);
+  assert.deepEqual(nodesOf(pieces), new Set(["1,0", "2,0"]));
+});
+
+test("erasing a junction node splits its surviving arms apart", () => {
+  // a plus/cross centred on (0,0), each of four arms two edges long
+  const cross = [
+    [n(-2, 0), n(-1, 0), n(0, 0), n(1, 0), n(2, 0)],
+    [n(0, -2), n(0, -1), n(0, 0), n(0, 1), n(0, 2)]
+  ];
+  const pieces = removeNodes(cross, [n(0, 0)]);
+  assert.equal(pieces.length, 4); // four disconnected arms, each still a 2-node edge
+  assert.deepEqual(
+    edgeSetOf(pieces),
+    new Set(["-1,0|-2,0", "1,0|2,0", "0,-1|0,-2", "0,1|0,2"])
+  );
+});
+
+test("erasing every node of a stroke leaves nothing", () => {
+  const line = [[n(0, 0), n(1, 0)]];
+  assert.deepEqual(removeNodes(line, [n(0, 0), n(1, 0)]), []);
 });

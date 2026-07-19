@@ -25,6 +25,14 @@ const CAST_GLOW_HZ = 2.5; // tint-pulse rate (both modes)
 const DRAW_TINT = 0xffce85; // warm amber the witch flushes toward while drawing
 const ERASE_TINT = 0xff9a9a; // cool red the witch flushes toward while erasing
 
+// Cast release flourish: a one-shot punch when a spell is activated (SPACE arms
+// the prepared seals in waves). It overlays whatever pose she holds - a quick
+// swell + recoil tilt + bright flash that rises then settles over CAST_PULSE_MS.
+const CAST_PULSE_MS = 360; // duration of the release flourish
+const CAST_PULSE_SCALE = 0.3; // extra scale at the peak of the punch
+const CAST_PULSE_SPIN = 0.24; // radians of recoil tilt at the peak
+const CAST_PULSE_TINT = 0xfff0c0; // bright gold the flash flushes toward
+
 /** Blend two packed RGB colours (0xRRGGBB) by t in [0,1]. */
 function lerpColor(a: number, b: number, t: number): number {
   const ar = (a >> 16) & 0xff;
@@ -53,6 +61,7 @@ export class Player {
   casting: 'draw' | 'erase' | null;
   private _bobT: number;
   private _castT: number;
+  private _pulseMs: number; // ms left in a cast-release flourish, or 0
   /** Fired on any HP change. */
   onHpChange: ((hp: number, maxHp: number) => void) | null;
 
@@ -71,12 +80,19 @@ export class Player {
     this.casting = null;
     this._bobT = 0;
     this._castT = 0;
+    this._pulseMs = 0;
     this.onHpChange = null;
   }
 
   /** Tell the witch what she's doing on the lattice (draw / erase / nothing). */
   setCasting(mode: 'draw' | 'erase' | null) {
     this.casting = mode;
+  }
+
+  /** Kick off the one-shot cast-release flourish (a spell was just activated). */
+  castPulse() {
+    if (this.dead) return; // a fallen witch casts nothing
+    this._pulseMs = CAST_PULSE_MS;
   }
 
   /** Per-frame cosmetics: facing flip, walk wobble, casting pose, invuln blink. */
@@ -112,6 +128,18 @@ export class Player {
       this.sprite.tint = 0xffffff;
     }
 
+    // Cast release flourish: a one-shot swell + recoil + gold flash that rises and
+    // settles, layered over the base pose above (so it reads while moving or still).
+    if (this._pulseMs > 0) {
+      this._pulseMs = Math.max(0, this._pulseMs - dtMS);
+      const punch = Math.sin((1 - this._pulseMs / CAST_PULSE_MS) * Math.PI); // 0 -> 1 -> 0
+      const swell = 1 + punch * CAST_PULSE_SCALE;
+      this.sprite.scale.x *= swell; // keeps the facing sign already baked in
+      this.sprite.scale.y *= swell;
+      this.sprite.rotation += punch * CAST_PULSE_SPIN * (this.facingX < 0 ? -1 : 1);
+      this.sprite.tint = lerpColor(this.sprite.tint, CAST_PULSE_TINT, punch);
+    }
+
     if (this.invulnMs > 0) {
       this.invulnMs -= dtMS;
       this.sprite.alpha = Math.sin((this.invulnMs / 1000) * Math.PI * 2 * FLASH_HZ) > 0 ? 0.35 : 1;
@@ -140,6 +168,7 @@ export class Player {
     this.invulnMs = 0;
     this.casting = null;
     this._castT = 0;
+    this._pulseMs = 0;
     this.sprite.alpha = 1;
     this.sprite.rotation = 0;
     this.sprite.tint = 0xffffff;

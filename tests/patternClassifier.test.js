@@ -134,22 +134,30 @@ test("no speed sign leaves the cast interval at its 1s baseline", () => {
   assert.equal(ir.castIntervalScale, 1);
 });
 
-test("a hasten sign halves the cast interval, a slow sign doubles it", () => {
+test("a hasten sign lowers the cast-interval scale by a flat step, slow raises it", () => {
   const fire = place(sigil("fire").nodePattern, 1, 1);
   const hasten = compile([fire, place(sign("hasten").nodePattern, 4, 4), wrap(9)]).ir;
   const slow = compile([fire, place(sign("slow").nodePattern, 4, 4), wrap(9)]).ir;
-  assert.equal(hasten.castIntervalScale, 0.5);
-  assert.equal(slow.castIntervalScale, 2);
+  assert.equal(hasten.castIntervalScale, 0.5); // 1 + (-0.5)
+  assert.equal(slow.castIntervalScale, 1.5); // 1 + (+0.5)
 });
 
-test("speed signs stack multiplicatively (two hasten = 4x faster)", () => {
+test("speed signs stack additively, not multiplicatively (two slow = 2.0, not 4.0)", () => {
   const fire = place(sigil("fire").nodePattern, 1, 1);
-  const a = place(sign("hasten").nodePattern, 1, 5);
-  const b = place(sign("hasten").nodePattern, 5, 5);
+  const a = place(sign("slow").nodePattern, 1, 5);
+  const b = place(sign("slow").nodePattern, 5, 5);
   const { glyphAST, ir } = compile([fire, a, b, wrap(12)]);
   assert.equal(glyphAST.signs.length, 2);
-  assert.ok(glyphAST.signs.every((s) => s.id === "hasten"));
-  assert.equal(ir.castIntervalScale, 0.25);
+  assert.ok(glyphAST.signs.every((s) => s.id === "slow"));
+  assert.equal(ir.castIntervalScale, 2); // flat: 1 + 0.5 + 0.5, not compounded 2*2
+});
+
+test("a hasten and a slow sign cancel to the baseline (flat -0.5 + 0.5)", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const hasten = place(sign("hasten").nodePattern, 1, 5);
+  const slow = place(sign("slow").nodePattern, 5, 5);
+  const { ir } = compile([fire, hasten, slow, wrap(12)]);
+  assert.equal(ir.castIntervalScale, 1);
 });
 
 test("a speed sign does not aim the spell (undirected -> area barrage)", () => {
@@ -201,6 +209,26 @@ test("stacked mod signs sum (two splits = double the extra bolts)", () => {
   const { ir } = compile([fire, a, b, wrap(10)]);
   assert.equal(ir.active, true);
   assert.equal(ir.mods.split, 2 * sign("split").semantic.mods.split);
+});
+
+test("a Range sign adds a flat range boost and does not aim the spell", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const range = place(sign("range").nodePattern, 4, 4);
+  const { glyphAST, ir } = compile([fire, range, wrap(10)]);
+  assert.equal(ir.active, true);
+  assert.equal(glyphAST.signs.length, 1);
+  assert.equal(glyphAST.signs[0].id, "range");
+  assert.equal(ir.mods.rangeBoost, 1);
+  assert.equal(Math.hypot(ir.direction.x, ir.direction.y), 0);
+});
+
+test("Range signs stack additively (two = double the flat boost)", () => {
+  const fire = place(sigil("fire").nodePattern, 1, 1);
+  const a = place(sign("range").nodePattern, 1, 6);
+  const b = place(sign("range").nodePattern, 6, 1);
+  const { ir } = compile([fire, a, b, wrap(12)]);
+  assert.equal(ir.active, true);
+  assert.equal(ir.mods.rangeBoost, 2);
 });
 
 test("mod signs are pure modifiers: they do not aim the spell", () => {

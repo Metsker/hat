@@ -7,9 +7,9 @@ import type { Point } from '../draw/index.js';
  * the world-px collision circle, `scale` the sprite blow-up (player is 96px).
  */
 export const ENEMY_TYPES: Record<EnemyKind, EnemyType> = {
-  skeleton1: { hp: 3, speed: 160, damage: 1, radius: 32, scale: 5, moveFps: 10, deathFps: 14 },
-  skeleton2: { hp: 9, speed: 110, damage: 2, radius: 40, scale: 6.2, moveFps: 8, deathFps: 14 },
-  vampire: { hp: 2, speed: 330, damage: 1, radius: 30, scale: 5, moveFps: 12, deathFps: 14 }
+  skeleton1: { hp: 5, speed: 160, damage: 1, radius: 32, scale: 5, moveFps: 10, deathFps: 14 },
+  skeleton2: { hp: 14, speed: 110, damage: 2, radius: 40, scale: 6.2, moveFps: 8, deathFps: 14 },
+  vampire: { hp: 3, speed: 330, damage: 1, radius: 30, scale: 5, moveFps: 12, deathFps: 14 }
 };
 
 const HURT_FLASH_MS = 130;

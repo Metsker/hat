@@ -168,12 +168,14 @@ export function compileSpell({ glyphAST, config }: CompileInput): SpellIR {
   const surfaceDirection = signs.length ? combineSignDirection(signs) : { x: 0, y: 0, strength: 0 };
   const directionCoherence = surfaceDirection.strength ?? 0;
   const signPower = signs.reduce((sum, sign) => sum + signInfluence(sign), 0);
-  // Speed signs each multiply the barrage's per-node cast interval (hasten 0.5x,
-  // slow 2x); they stack, so two hasten signs fire four times as fast. Pure rate
-  // modifiers - directionMode "none" keeps them out of the aim and manifestation.
-  const castIntervalScale = Math.min(
-    8,
-    Math.max(0.1, signs.reduce((scale, sign) => scale * (sign.semantic?.castIntervalScale ?? 1), 1))
+  // Speed signs each shift the barrage's per-node cast interval by a FLAT step
+  // (hasten -0.5, slow +0.5) added to a base of 1 - they sum, they do not
+  // compound, so two hasten signs are twice the single step (not squared). Pure
+  // rate modifiers - directionMode "none" keeps them out of aim and manifestation.
+  const castIntervalScale = clamp(
+    1 + signs.reduce((sum, sign) => sum + (sign.semantic?.castIntervalDelta ?? 0), 0),
+    0.2,
+    4
   );
   // Free-form behavior modifiers: numeric knobs under a sign's `semantic.mods`
   // are summed key-wise into ir.mods (split bolts, pierce, echo, seek, orbit,

@@ -335,3 +335,23 @@ export function removeEdge(paths: Trace[], a: GridNode, b: GridNode): Trace[] {
   adj.get(kb)?.delete(ka);
   return trailsCovering(adj);
 }
+
+/**
+ * Remove `nodes` (and every edge touching them) from the given shapes, returning
+ * the pieces left connected. Unlike dropping a node from a path - which silently
+ * bridges its two neighbours into a fresh edge, so a mid-line node could be erased
+ * without breaking the shape - this severs the shape at each hole: erasing the
+ * middle of a line splits it into the two runs either side. A piece left with no
+ * edges (a lone node) disappears, matching removeEdge's orphan handling.
+ */
+export function removeNodes(paths: Trace[], nodes: GridNode[]): Trace[] {
+  const adj = buildGraph(paths);
+  for (const node of nodes) {
+    const key = nodeKey(node);
+    const nbrs = adj.get(key);
+    if (!nbrs) continue;
+    for (const nbr of nbrs) adj.get(nbr)?.delete(key);
+    adj.delete(key);
+  }
+  return trailsCovering(adj);
+}

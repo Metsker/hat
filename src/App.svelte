@@ -169,7 +169,7 @@
 
 <main>
   <div class="stage" bind:this={stageEl}></div>
-  <FeedbackBanner spell={lastSpell} offset={modeId === 'waves' || modeId === 'dungeon'} />
+  <FeedbackBanner spell={lastSpell} offset={modeId === 'waves' || modeId === 'dungeon'} armable={modeId === 'waves'} />
   <Hud />
   {#if modeId === 'waves'}
     <WaveStatus />

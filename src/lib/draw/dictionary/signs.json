@@ -85,7 +85,7 @@
     "nodePattern": [[0, 0], [1, 1], [0, 1], [1, 0]],
     "semantic": {
       "directionMode": "none",
-      "castIntervalScale": 0.5
+      "castIntervalDelta": -0.5
     }
   },
   {
@@ -94,7 +94,7 @@
     "nodePattern": [[0, 1], [1, 0], [0, 0], [1, 1]],
     "semantic": {
       "directionMode": "none",
-      "castIntervalScale": 2
+      "castIntervalDelta": 0.5
     }
   },
   {
@@ -133,7 +133,7 @@
   {
     "id": "seek",
     "displayName": "Seek",
-    "nodePattern": [[0, 0], [0, 2], [0, 1], [1, 1], [1, 0], [1, 2]],
+    "nodePattern": [[1, 1], [2, 2], [3, 1], [0, 0], [4, 0], [1, 1]],
     "semantic": {
       "directionMode": "none",
       "mods": {
@@ -182,6 +182,17 @@
       "directionMode": "none",
       "mods": {
         "wrapBurst": 1
+      }
+    }
+  },
+  {
+    "id": "range",
+    "displayName": "Range",
+    "nodePattern": [[0, 1], [3, 1], [2, 0], [2, 2]],
+    "semantic": {
+      "directionMode": "none",
+      "mods": {
+        "rangeBoost": 1
       }
     }
   }

@@ -114,6 +114,7 @@ export class Rift {
       y: this.container.y,
       radius: RIFT_RADIUS,
       aggroRange: RIFT_AGGRO_RANGE,
+      ignorePlayer: true, // PATCH (waves trial): enemies can't target the witch - remove to restore aggro
       hitCooldownMs: 0, // a leak consumes the enemy, so there is never a repeat hit
       get active() {
         return !rift.broken && rift.integrity > 0;

@@ -39,6 +39,9 @@ export interface EnemyObjective {
   aggroRange: number;
   active: boolean;
   hitCooldownMs?: number;
+  // PATCH (waves trial): when set, the horde never aggros onto the witch - she is
+  // untargetable and enemies path straight to the objective. See targetFor().
+  ignorePlayer?: boolean;
   onDamage: (amount: number, enemy: Enemy) => void;
 }
 
@@ -267,6 +270,12 @@ export class Enemies {
   private targetFor(e: Enemy): EnemyTarget {
     const objective = this._objective;
     if (objective?.active) {
+      // PATCH (waves trial): rift flags ignorePlayer, so the witch is never a
+      // target - the whole horde commits to the objective and ignores her on
+      // contact. Drop this block + the flag to restore aggro-baiting.
+      if (objective.ignorePlayer) {
+        return { kind: 'objective', x: objective.x, y: objective.y, objective };
+      }
       // A fallen witch holds no aggro, so the horde pours straight into the
       // objective while she is down (her body no longer baits them off it).
       if (this.world.player.dead) {

@@ -2,7 +2,6 @@
   {
     "id": "fire",
     "displayName": "Fire",
-    "element": "fire",
     "nodePattern": [[0, 2], [1, 0], [2, 2], [0, 2]],
     "semantic": {
       "force": 0.12,
@@ -10,12 +9,12 @@
       "spread": 0.08,
       "range": 0.02,
       "lifetimeBias": -0.03
-    }
+    },
+    "element": "fire"
   },
   {
     "id": "water",
     "displayName": "Water",
-    "element": "water",
     "nodePattern": [[0, 0], [1, 2], [2, 0], [0, 0]],
     "semantic": {
       "force": 0.02,
@@ -23,12 +22,12 @@
       "spread": 0.12,
       "range": 0.04,
       "lifetimeBias": 0.08
-    }
+    },
+    "element": "water"
   },
   {
     "id": "wind",
     "displayName": "Wind",
-    "element": "wind",
     "nodePattern": [[0, 0], [2, 1], [0, 2], [0, 0]],
     "semantic": {
       "force": 0.08,
@@ -36,12 +35,12 @@
       "spread": 0.02,
       "range": 0.14,
       "lifetimeBias": -0.02
-    }
+    },
+    "element": "wind"
   },
   {
     "id": "earth",
     "displayName": "Earth",
-    "element": "earth",
     "nodePattern": [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
     "semantic": {
       "force": 0.1,
@@ -49,12 +48,12 @@
       "spread": -0.06,
       "range": -0.02,
       "lifetimeBias": 0.12
-    }
+    },
+    "element": "earth"
   },
   {
     "id": "light",
     "displayName": "Light",
-    "element": "light",
     "nodePattern": [[1, 0], [2, 1], [1, 2], [0, 1], [1, 0]],
     "semantic": {
       "force": 0.02,
@@ -62,6 +61,7 @@
       "spread": 0.04,
       "range": 0.16,
       "lifetimeBias": 0.02
-    }
+    },
+    "element": "light"
   }
 ]

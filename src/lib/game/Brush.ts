@@ -1,11 +1,12 @@
 import { Application, Container, Graphics, Ticker, UPDATE_PRIORITY } from 'pixi.js';
 import { classifyPattern } from '../draw/parser/patternClassifier.js';
 import { compileSpell } from '../draw/compiler/spellBuilder.js';
-import { snapToGrid } from '../draw/grid/lattice.js';
+import { nodesBetween, snapToGrid } from '../draw/grid/lattice.js';
 import {
   addStroke,
   canAppendDrawingNode,
   removeEdge,
+  removeNodes,
   traceClosesAnyOpenTrace,
   traceDetachesDrawingPointer,
   traceIsClosed,
@@ -110,16 +111,21 @@ const ELEMENT_COLORS: Record<Element, number> = {
 };
 const PROJECTILE_RADIUS = 26; // px orb radius at effectScale 1
 const PROJECTILE_SPEED = 1.7; // px per ms, baseline (scaled by force)
-const PROJECTILE_MIN_DIST = 720; // px travelled at range 0
-const PROJECTILE_RANGE_DIST = 1040; // additional px at range 1
+// Range scales with the drawn sigil's size (ir.primarySizeNorm, 0..1): a small
+// sigil barely reaches, a full-size one carries far. The base is deliberately
+// short. A Range sign then adds a FLAT step on top per sign (ir.mods.rangeBoost),
+// summed - it does not multiply - so two Range signs add twice the one step.
+const PROJECTILE_BASE_DIST = 300; // px a tiny sigil reaches with no Range sign
+const PROJECTILE_SIZE_DIST = 930; // extra px at full sigil size (primarySizeNorm 1)
+const PROJECTILE_RANGE_STEP = 420; // flat px added per Range sign
 
 // Cast barrage: the wrap ring stays fully drawn and a progress line traces over
 // it, lighting one more segment for each unit fired. Usually one unit launches
 // per wrap node every interval; wrapBurst resolves gameplay one node per frame
 // while the visible wrap still advances on the normal interval.
 const CAST_INTERVAL_MS = 1000; // base ms between units - one wrap node each
-const CAST_INTERVAL_MIN = 120; // floor after hasten signs stack (x0.5 each)
-const CAST_INTERVAL_MAX = 4000; // ceiling after slow signs stack (x2 each)
+const CAST_INTERVAL_MIN = 120; // floor after hasten signs stack (flat -0.5 each)
+const CAST_INTERVAL_MAX = 4000; // ceiling after slow signs stack (flat +0.5 each)
 const CAST_HOLD_MS = 420; // the completed (fully lit) ring lingers this long at full strength
 const CAST_FADE_MS = 520; // then the whole seal fades out over this long before it clears
 // Standing-trap cadence (waves trapMode): a sealed cast does not fade - it holds
@@ -638,30 +644,43 @@ export class Brush {
     // not enter the active trace.
     this.tip = p;
     const last = this.visited[this.visited.length - 1];
-    const node = { c, r };
-    if (!canAppendDrawingNode(this.strokes, this.visited, node)) {
-      return;
+    const target = { c, r };
+    // A fast drag can jump several cells between events. When that jump is a
+    // straight or 45° line, fill in every node it crossed so the whole run
+    // connects, instead of leaving one long edge that skips the nodes beneath it.
+    const line = last ? [...nodesBetween(last, target), target] : [target];
+    for (const node of line) {
+      if (!this.tryAppendNode(node)) break; // a blocked/over-mana cell stops the fill there
+      if (traceDetachesDrawingPointer(this.strokes, this.visited)) {
+        this.detachDrawingPointer();
+        return;
+      }
     }
-    if (this.barrages.length && this.isBlocked(node)) {
-      return;
-    }
+  }
+
+  /**
+   * Admit one snapped node to the active stroke, applying every drawing rule
+   * (dedup, blocked-by-seal, floor-only, no-wall-crossing link, mana). Returns
+   * whether the node was appended. `last` is recomputed each call so a filled-in
+   * line links node-to-node, not endpoint-to-endpoint.
+   */
+  private tryAppendNode(node: GridNode): boolean {
+    const last = this.visited[this.visited.length - 1];
+    if (!canAppendDrawingNode(this.strokes, this.visited, node)) return false;
+    if (this.barrages.length && this.isBlocked(node)) return false;
     // Floor tiles only - no drawing on walls or void.
-    if (!this.nodeOnFloor(node)) {
-      return;
-    }
+    if (!this.nodeOnFloor(node)) return false;
     // The link to the new node cannot cross a wall.
-    if (last && !this.linkOnFloor(last, node)) {
-      return;
-    }
+    if (last && !this.linkOnFloor(last, node)) return false;
     // Mana: total mode caps all pending ink, while shape mode caps the connected
     // shape the active stroke would produce. Closing a loop over an existing node
     // costs nothing in either mode.
     if (this.manaLimited) {
-      if (this.manaMode === 'total' && !this.isNodeBound(c, r) && this.boundNodeCount() >= this.maxMana) return;
-      if (this.manaMode === 'shape' && wouldExceedShapeMana(this.strokes, this.visited, node, this.maxMana)) return;
+      if (this.manaMode === 'total' && !this.isNodeBound(node.c, node.r) && this.boundNodeCount() >= this.maxMana) return false;
+      if (this.manaMode === 'shape' && wouldExceedShapeMana(this.strokes, this.visited, node, this.maxMana)) return false;
     }
     this.visited.push(node);
-    if (traceDetachesDrawingPointer(this.strokes, this.visited)) this.detachDrawingPointer();
+    return true;
   }
 
   /**
@@ -778,8 +797,11 @@ export class Brush {
         this.markDirty('grid'); // small move; keep the reveal tracking the cursor
         return;
       }
+      const from = this.lastErase ?? { x, y };
       this.lastErase = { x, y };
-      if (this.erasePointAt(x, y)) this.markDirty('strokes');
+      // Scrub the whole swept segment, not just the new endpoint, so a fast drag
+      // erases every node/link it crossed (mirrors the draw fill).
+      if (this.eraseSweep(from, { x, y })) this.markDirty('strokes');
       this.markDirty('grid');
       return;
     }
@@ -867,6 +889,27 @@ export class Brush {
   }
 
   /**
+   * Erase continuously along the segment from `from` to `to`, sampling every
+   * ERASE_MIN_MOVE px so a fast drag scrubs out every node and link it swept over
+   * rather than only the points the browser happened to fire events at. The
+   * eraser's mirror of the draw fill, which connects every node a quick
+   * straight/45° stroke crosses. `from` is assumed already erased (the previous
+   * sample), so sampling starts one step in. Returns whether anything was removed.
+   */
+  eraseSweep(from: Point, to: Point): boolean {
+    const dist = Math.hypot(to.x - from.x, to.y - from.y);
+    const steps = Math.max(1, Math.ceil(dist / ERASE_MIN_MOVE));
+    let changed = false;
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      if (this.erasePointAt(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
    * In trap mode, remove the standing trap whose ink the eraser touches and free
    * its bound mana. Locked while a wave is on the field: armed spells can't be
    * torn down mid-wave - the layout is only editable between waves (when traps
@@ -894,19 +937,24 @@ export class Brush {
 
   /**
    * Erase the individual nodes within ERASE_RADIUS of (x, y) from any pending
-   * shape, rejoining the rest of the path. A shape left with fewer than two
-   * nodes is dropped. Returns whether anything changed.
+   * shape. The hole severs the shape rather than bridging across it: erasing a
+   * mid-line node leaves the two runs either side as separate pieces, and a piece
+   * left with fewer than two nodes is dropped. Returns whether anything changed.
    */
   eraseAt(x: number, y: number): boolean {
     let changed = false;
     const next: Trace[] = [];
     for (const stroke of this.strokes) {
-      const kept = stroke.filter((n) => {
+      const victims = stroke.filter((n) => {
         const p = this.nodePx(n.c, n.r);
-        return Math.hypot(p.x - x, p.y - y) > ERASE_RADIUS;
+        return Math.hypot(p.x - x, p.y - y) <= ERASE_RADIUS;
       });
-      if (kept.length !== stroke.length) changed = true;
-      if (kept.length >= 2) next.push(kept);
+      if (victims.length === 0) {
+        next.push(stroke);
+        continue;
+      }
+      changed = true;
+      next.push(...removeNodes([stroke], victims));
     }
     if (changed) this.strokes = next;
     return changed;
@@ -955,7 +1003,10 @@ export class Brush {
       // No-op outside waves, where sealing already fires.
       if (!this.trapMode) return;
       e.preventDefault();
-      if (this.arm() > 0) this.onArm?.();
+      if (this.arm() > 0) {
+        this.world?.player.castPulse(); // the witch throws a release flourish
+        this.onArm?.();
+      }
     }
   }
 
@@ -1340,7 +1391,10 @@ export class Brush {
       ir,
       color: ELEMENT_COLORS[ir.element ?? 'fire'],
       radius: PROJECTILE_RADIUS * (ir.effectScale ?? 1),
-      distance: PROJECTILE_MIN_DIST + (ir.range ?? 0) * PROJECTILE_RANGE_DIST,
+      distance:
+        PROJECTILE_BASE_DIST +
+        (ir.primarySizeNorm ?? 0) * PROJECTILE_SIZE_DIST +
+        (ir.mods?.rangeBoost ?? 0) * PROJECTILE_RANGE_STEP,
       speed: PROJECTILE_SPEED * (0.7 + (ir.force ?? 0) * 0.6),
       interval,
       elapsed: interval, // fire/fill the first visual node immediately

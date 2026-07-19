@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { CONFIG } from "../src/lib/draw/config.js";
-import { snapTrace } from "../src/lib/draw/grid/lattice.js";
+import { nodesBetween, snapTrace } from "../src/lib/draw/grid/lattice.js";
 import { normalizedEdgeSet } from "../src/lib/draw/parser/shapeNormalizer.js";
 import { matchShape } from "../src/lib/draw/parser/patternRecognizer.js";
 
@@ -111,6 +111,34 @@ test("a stray extra edge on a sigil is still forgiven", () => {
   const match = matchShape(fireWithSpur, sigils);
   assert.equal(match?.entry.id, "fire");
   assert.ok(match.confidence < 1);
+});
+
+test("nodesBetween fills every node a straight or 45° jump crossed", () => {
+  // Horizontal run from (0,0) to (5,0): the four nodes in between, in order.
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: 5, r: 0 }), [
+    { c: 1, r: 0 }, { c: 2, r: 0 }, { c: 3, r: 0 }, { c: 4, r: 0 },
+  ]);
+  // Vertical, going backwards (sign handled).
+  assert.deepEqual(nodesBetween({ c: 2, r: 3 }, { c: 2, r: 0 }), [
+    { c: 2, r: 2 }, { c: 2, r: 1 },
+  ]);
+  // Pure 45° diagonal.
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: 3, r: 3 }), [
+    { c: 1, r: 1 }, { c: 2, r: 2 },
+  ]);
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: -2, r: 2 }), [
+    { c: -1, r: 1 },
+  ]);
+});
+
+test("nodesBetween fills nothing for adjacent nodes or off-axis jumps", () => {
+  // Adjacent cells - nothing between them.
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: 1, r: 0 }), []);
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: 1, r: 1 }), []);
+  assert.deepEqual(nodesBetween({ c: 4, r: 4 }, { c: 4, r: 4 }), []);
+  // A knight's-move / shallow jump is not straight or 45°, so no node lies on it.
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: 4, r: 2 }), []);
+  assert.deepEqual(nodesBetween({ c: 0, r: 0 }, { c: 3, r: 1 }), []);
 });
 
 test("snapping raw pointer input recovers the shape at any scale", () => {

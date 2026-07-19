@@ -15,6 +15,13 @@ export type ElementBehavior = (unit: CastUnit, sys: SpellSystem) => void;
 interface BoltOpts {
   damage?: number;
   pierce?: number;
+  // Per-enemy damage decay as the bolt punches through a rank: each enemy deeper
+  // takes this fraction of the previous one's hit. 1 = no falloff (the default).
+  pierceFalloff?: number;
+  // An inert shell carries no damage of its own: it still stops on the first
+  // body/wall (or at range) but deals nothing on contact, leaving all the harm
+  // to an onDone explosion. Used by the explosive fire/water projectiles.
+  inert?: boolean;
   color?: number;
   radius?: number;
   speed?: number;
@@ -27,6 +34,8 @@ interface BoltOpts {
 interface SingleBoltOpts {
   damage: number;
   pierce: number;
+  pierceFalloff: number;
+  inert: boolean;
   color: number;
   radius: number;
   speed: number;
@@ -45,6 +54,9 @@ interface BlastOpts {
   at?: Point;
   color?: number;
   knockback?: number;
+  // Smooth radial damage falloff (hot core): full at the epicenter, easing to ~0
+  // at the rim by 1 - (d/R)^2. Off by default - the blast hits everyone equally.
+  falloff?: boolean;
   onHit?: ((e: Enemy) => void) | null;
 }
 
@@ -189,6 +201,17 @@ export class SpellSystem {
     }
   }
 
+  /**
+   * Wall damage is fire's exclusive privilege: only fire is hot enough to scorch
+   * and break terrain. Every primitive routes its wall hits through here, so other
+   * elements (water splashes, wind shockwaves, light beams, earth boulders) wash
+   * over walls without marking them. Flip the element check to broaden it.
+   */
+  damageWallsFor(unit: CastUnit, x: number, y: number, radius: number, amount: number) {
+    if (unit.element !== 'fire') return;
+    this.damageWalls(x, y, radius, amount);
+  }
+
   /** Damage one enemy, with the run's kill bookkeeping. Returns true on kill. */
   damageEnemy(enemy: Enemy, amount: number, dirX: number, dirY: number, knockback: number): boolean {
     // A slowed enemy is more vulnerable - the slow-then-hit trap combo.
@@ -248,6 +271,8 @@ export class SpellSystem {
     {
       damage = this.damageFor(unit.ir),
       pierce = 0,
+      pierceFalloff = 1,
+      inert = false,
       color = unit.color,
       radius = unit.radius,
       speed = unit.speed,
@@ -268,6 +293,8 @@ export class SpellSystem {
       this.singleBolt(unit, {
         damage,
         pierce: totalPierce,
+        pierceFalloff,
+        inert,
         color,
         radius,
         speed,
@@ -285,9 +312,10 @@ export class SpellSystem {
 
   singleBolt(
     unit: CastUnit,
-    { damage, pierce, color, radius, speed, knockback, onHit, onDone, homing, ux, uy }: SingleBoltOpts
+    { damage, pierce, pierceFalloff, inert, color, radius, speed, knockback, onHit, onDone, homing, ux, uy }: SingleBoltOpts
   ) {
     let hitsLeft = 1 + pierce;
+    let pierced = 0; // enemies already punched through; powers the depth falloff
     const hitIds = new Set<number>(); // an enemy is hit once per bolt, even piercing
     this.fx.projectile({
       x: unit.origin.x,
@@ -313,7 +341,7 @@ export class SpellSystem {
         : null,
       shouldStop: (x, y) => {
         if (!this.hitsWall(x, y)) return false;
-        this.damageWalls(x, y, radius, damage); // the bolt chips the wall it slams into
+        if (!inert) this.damageWallsFor(unit, x, y, radius, damage); // a live fire bolt chips the wall it slams into
         return true;
       },
       onStep: (x, y) => {
@@ -321,8 +349,14 @@ export class SpellSystem {
           if (hitsLeft <= 0 || hitIds.has(e.id)) return;
           hitIds.add(e.id);
           hitsLeft -= 1;
-          this.damageEnemy(e, damage, ux, uy, knockback);
-          onHit?.(e, x, y);
+          // An inert shell still registers the contact (so it detonates here) but
+          // does no damage itself - its onDone explosion is the sole damage source.
+          if (!inert) {
+            const dmg = Math.max(1, Math.round(damage * Math.pow(pierceFalloff, pierced)));
+            this.damageEnemy(e, dmg, ux, uy, knockback);
+            onHit?.(e, x, y);
+          }
+          pierced += 1;
         });
         return hitsLeft <= 0; // true detonates the bolt here
       },
@@ -339,16 +373,24 @@ export class SpellSystem {
       at = unit.inside,
       color = unit.color,
       knockback = BLAST_KNOCKBACK,
+      falloff = false,
       onHit = null
     }: BlastOpts = {}
   ) {
     const hit: Enemy[] = [];
     this.enemies.queryCircle(at.x, at.y, radius, (e) => hit.push(e));
+    const r2 = radius * radius || 1;
     for (const e of hit) {
-      this.damageEnemy(e, damage, e.x - at.x, e.y - at.y, knockback);
+      const dx = e.x - at.x;
+      const dy = e.y - at.y;
+      // Hot core: full at the epicenter, easing to ~0 at the rim by 1 - (d/R)^2.
+      // Damage and knockback both fade with it. (onHit - e.g. water's drench -
+      // still reaches the whole splash.)
+      const k = falloff ? 1 - Math.min(1, (dx * dx + dy * dy) / r2) : 1;
+      this.damageEnemy(e, Math.max(0, Math.round(damage * k)), dx, dy, knockback * k);
       onHit?.(e);
     }
-    this.damageWalls(at.x, at.y, radius, damage); // the blast also batters any walls it engulfs
+    this.damageWallsFor(unit, at.x, at.y, radius, damage); // a fire blast also batters any walls it engulfs
     this.fx.burst({ x: at.x, y: at.y, color, radius, durationMs: AREA_BLAST_MS });
   }
 

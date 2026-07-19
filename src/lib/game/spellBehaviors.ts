@@ -31,7 +31,17 @@ import type { CastUnit } from './types.js';
 const WATER_SLOW_FACTOR = 0.45;
 const WATER_SLOW_MS = 2600;
 const WATER_POOL_TICK_DMG = 1;
+// Fire/water directed shots are explosive: an inert shell detonates on first
+// contact (or at range) into a fixed-damage blast. Radius scales with the sigil
+// (it multiplies unit.radius, which is PROJECTILE_RADIUS * effectScale).
+const FIRE_BLAST_RADIUS_SCALE = 1.9;
+const FIRE_BLAST_DAMAGE_SCALE = 1.0; // raw damage: the hottest direct payload
+const FIRE_BLAST_KNOCKBACK = 360;
+const WATER_BLAST_RADIUS_SCALE = 2.1; // a wider, wetter splash
+const WATER_BLAST_DAMAGE_SCALE = 0.6; // control over damage - the drench is the point
+const WATER_BLAST_KNOCKBACK = 160;
 const WIND_KNOCKBACK = 1440;
+const WIND_PIERCE_FALLOFF = 0.8; // each enemy deeper in the rank takes this much of the previous one's gale damage
 const LIGHT_ROOT_MS = 700;
 const LIGHT_BEAM_WIDTH = 52; // px; also the hit corridor half-width-ish
 const LIGHT_PIERCE_FALLOFF = 0.6; // each enemy further down the beam takes this much of the previous one's damage
@@ -57,19 +67,23 @@ export function registerElementBehaviors(sys: SpellSystem) {
   // --- fire: explosive bolts / carpet blasts -------------------------------
   sys.register('fire', (unit) => {
     if (unit.directed) {
+      // An explosive shell: it carries no damage of its own, detonating on the
+      // first body/wall it meets (or at the end of range) into a single fixed-
+      // damage blast - every enemy in the radius takes the same hit.
       sys.bolt(unit, {
-        // splash where the bolt lands (hit, wall, or end of range)
+        inert: true,
         onDone: (x, y) => {
           sys.blast(unit, {
             at: { x, y },
-            radius: unit.radius * 1.7,
-            damage: sys.damageFor(unit.ir, 0.6),
-            knockback: 360
+            radius: unit.radius * FIRE_BLAST_RADIUS_SCALE,
+            damage: sys.damageFor(unit.ir, FIRE_BLAST_DAMAGE_SCALE),
+            knockback: FIRE_BLAST_KNOCKBACK,
+            falloff: true
           });
         }
       });
     } else {
-      sys.blast(unit, { damage: sys.damageFor(unit.ir, 1.5) });
+      sys.blast(unit, { damage: sys.damageFor(unit.ir, 1.5), falloff: true });
     }
   });
 
@@ -77,10 +91,20 @@ export function registerElementBehaviors(sys: SpellSystem) {
   sys.register('water', (unit) => {
     const drench = (e: Enemy) => sys.applySlow(e, WATER_SLOW_FACTOR, WATER_SLOW_MS);
     if (unit.directed) {
+      // A bursting wave: an inert shell that detonates on first contact (or at
+      // range) into a fixed-damage splash, drenching (slowing) everything caught.
       sys.bolt(unit, {
-        pierce: 1, // a wave washes through the first rank
-        damage: sys.damageFor(unit.ir, 0.8),
-        onHit: drench
+        inert: true,
+        onDone: (x, y) => {
+          sys.blast(unit, {
+            at: { x, y },
+            radius: unit.radius * WATER_BLAST_RADIUS_SCALE,
+            damage: sys.damageFor(unit.ir, WATER_BLAST_DAMAGE_SCALE),
+            knockback: WATER_BLAST_KNOCKBACK,
+            falloff: true,
+            onHit: drench
+          });
+        }
       });
     } else {
       // The seal floods: one lingering pool per unit, scattered inside the wrap.
@@ -104,6 +128,7 @@ export function registerElementBehaviors(sys: SpellSystem) {
     if (unit.directed) {
       sys.bolt(unit, {
         pierce: 999, // the gale howls through the whole rank
+        pierceFalloff: WIND_PIERCE_FALLOFF, // ...but weakens as it spends itself on each body
         damage: Math.max(1, sys.damageFor(unit.ir, 0.55)),
         speed: unit.speed * 1.7,
         radius: unit.radius * 0.85,
@@ -189,7 +214,7 @@ export function registerElementBehaviors(sys: SpellSystem) {
         y = unit.origin.y + ay * len;
       }
       const damage = sys.damageFor(unit.ir, 1.1);
-      if (sys.hitsWall(x, y)) sys.damageWalls(x, y, LIGHT_BEAM_WIDTH, damage); // sear the wall it ends on
+      if (sys.hitsWall(x, y)) sys.damageWallsFor(unit, x, y, LIGHT_BEAM_WIDTH, damage); // only fire sears walls; a no-op for light
       // The beam marches from the sigil outward, so enemies are hit in order of
       // distance; each one it pierces saps it, so deeper enemies take less.
       const hitIds = new Set();
@@ -201,7 +226,9 @@ export function registerElementBehaviors(sys: SpellSystem) {
           if (hitIds.has(e.id)) return;
           hitIds.add(e.id);
           const dmg = Math.max(1, Math.round(damage * Math.pow(LIGHT_PIERCE_FALLOFF, pierced)));
-          sys.damageEnemy(e, dmg, ax, ay, 240);
+          // Light is precision, not displacement: no knockback. The beam's control
+          // is the flash-blind root below, not a shove (the nova is knockback 0 too).
+          sys.damageEnemy(e, dmg, ax, ay, 0);
           sys.applySlow(e, 0, LIGHT_ROOT_MS / 2); // a flash-blind stagger
           pierced += 1;
         });

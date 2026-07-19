@@ -19,9 +19,12 @@
     // Drop the banner below the top-centre wave status (waves mode) so the two
     // don't stack on the same spot.
     offset?: boolean;
+    // Waves: a sealed spell stands as ink until SPACE arms it, so the banner says
+    // "press SPACE" rather than implying it has already fired.
+    armable?: boolean;
   }
 
-  let { spell = null, offset = false }: Props = $props();
+  let { spell = null, offset = false, armable = false }: Props = $props();
 
   let flash = $state<{ element: string } | null>(null); // shown briefly on a successful cast
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,11 +70,24 @@
     if (!ring || !ring.found) {
       return { tone: 'idle', title: 'Not sealed', detail: 'Wrap your sigil and signs in any closed shape to cast.' };
     }
-    if (ir.valid && ir.prepared) {
+    // A valid spell means the sigil was recognized. `prepared` = the ring is
+    // still open (close it to cast); otherwise it is sealed - already firing in
+    // the transient modes, or standing as a trap awaiting SPACE in waves. Either
+    // way recognition succeeded, so never fall through to the "unclear" warnings.
+    if (ir.valid) {
+      if (ir.prepared) {
+        return {
+          tone: 'good',
+          title: `${pretty(ir.element)} prepared`,
+          detail: `Close the ring to cast - ${pct(ir.elementConfidence)} confident.`,
+        };
+      }
       return {
         tone: 'good',
-        title: `${pretty(ir.element)} prepared`,
-        detail: `Close the ring to cast - ${pct(ir.elementConfidence)} confident.`,
+        title: `${pretty(ir.element)} sealed`,
+        detail: armable
+          ? `${pct(ir.elementConfidence)} confident - press SPACE to arm.`
+          : `Sealed and casting - ${pct(ir.elementConfidence)} confident.`,
       };
     }
     // Wrapped but the spell is not valid - explain why.

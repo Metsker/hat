@@ -62,14 +62,19 @@ export type SigilSemantic = SemanticDeltas;
 /**
  * The `semantic` block of a sign dictionary entry. Beyond the shared stat
  * deltas a sign also carries a manifestation id, a direction mode (+ angle for
- * position mode), an optional speed multiplier, and an open `mods` channel of
+ * position mode), a flat cast-interval shift, and an open `mods` channel of
  * numeric behavior knobs aggregated into the IR.
  */
 export interface SignSemantic extends SemanticDeltas {
   manifestation?: string;
   directionMode?: DirectionMode;
   directionAngleDeg?: number;
-  castIntervalScale?: number;
+  /**
+   * Flat per-sign shift of the barrage's cast-interval scale (hasten -0.5, slow
+   * +0.5). Signs ADD these deltas to a base of 1 - they do not compound - so
+   * stacking is linear (two hasten = base - 1.0), never exponential.
+   */
+  castIntervalDelta?: number;
   mods?: Record<string, number>;
 }
 

@@ -40,8 +40,8 @@ const MAX_GATES = 6; // cap on simultaneous gates, however high the wave climbs
 // capacity a fresh run draws with - roughly one decent spell at once - and each
 // portal orb the witch collects on a wave clear grows it by UPGRADE_MANA, so a
 // long run earns the headroom for bigger or concurrent spells. Tune to taste.
-const START_MANA = 30; // nodes drawable at once before any upgrade
-const UPGRADE_MANA = 10; // capacity gained per collected portal orb
+const START_MANA = 50; // nodes drawable at once before any upgrade
+const UPGRADE_MANA = 1; // capacity gained per collected portal orb (one node each)
 
 // The rift: the point the witch defends. Each enemy that leaks to it costs one
 // integrity; the run ends at zero (the witch dying only benches her). A downed

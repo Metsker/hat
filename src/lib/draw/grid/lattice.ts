@@ -23,6 +23,30 @@ export function snapToGrid(point: Point, anchor: Point, spacing: number): Snappe
 }
 
 /**
+ * Grid nodes strictly between `a` and `b`, in order, when the step is axis-aligned
+ * or a pure 45° diagonal - the only directions where every cell on the segment lands
+ * on a real node. Returns an empty list for any other angle, or when the nodes are
+ * adjacent or identical (nothing to fill in). Lets a fast drag that skips across a
+ * straight or diagonal run connect every node it crossed instead of one long edge.
+ */
+export function nodesBetween(a: GridNode, b: GridNode): GridNode[] {
+  const dc = b.c - a.c;
+  const dr = b.r - a.r;
+  const straight = dc === 0 || dr === 0;
+  const diagonal = Math.abs(dc) === Math.abs(dr);
+  if (!straight && !diagonal) return [];
+  const steps = Math.max(Math.abs(dc), Math.abs(dr));
+  if (steps <= 1) return [];
+  const sc = Math.sign(dc);
+  const sr = Math.sign(dr);
+  const between: GridNode[] = [];
+  for (let i = 1; i < steps; i += 1) {
+    between.push({ c: a.c + sc * i, r: a.r + sr * i });
+  }
+  return between;
+}
+
+/**
  * Snap raw pointer samples to the persistent grid, returning the ordered list of
  * distinct nodes visited ({c, r}). A sample - including the initial press - only
  * lands on a node when it falls within `snapRadiusPx` of it, so the path between
